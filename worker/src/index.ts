@@ -74,7 +74,8 @@ async function trafficRoute(url: URL, env: Env, ctx: { waitUntil(p: Promise<unkn
   const staleKey = new Request(key.url + '&stale');
   if (!res) {
     try {
-      const body = JSON.stringify(await adsbArea(env, b));
+      // The answer is a reformatted extract of adsb.lol data, so it carries the ODbL notice with it.
+      const body = JSON.stringify({ ...(await adsbArea(env, b)), license: 'ODbL 1.0', licenseUrl: 'https://opendatacommons.org/licenses/odbl/1.0/', attribution: 'Contains information from adsb.lol, which is made available under the ODbL.' });
       res = new Response(body, { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=20' } });
       ctx.waitUntil(cache.put(key, res.clone()));
       ctx.waitUntil(cache.put(staleKey, new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=600' } })));

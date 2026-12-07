@@ -1,13 +1,18 @@
 import { describe, it, expect } from 'vitest';
-import osky from './fixtures/opensky.json';
 import lol from './fixtures/adsblol.json';
 import { parseOpenSky, parseAdsbLol, boxToPoint, boxArea, inBox } from '../src/traffic/normalize';
 
-describe('OpenSky parser (real response)', () => {
+// Invented rows in the documented OpenSky state-vector format (no real OpenSky data is stored in the repo).
+const osky = { time: 1796681430, states: [
+  ['abc123', 'TEST123 ', 'Mexico', 1796681425, 1796681425, -97.7, 19.5, 8305.8, false, 224.65, 74.6, 5.2, null, 8854.44, '0012', false, 0, 4],
+  ['abc124', 'TEST124 ', 'Mexico', 1796681420, 1796681420, -98.1, 19.2, 3000, false, 150, 270, -2, null, 3100, null, false, 0, 3],
+  ['abc125', 'TEST125 ', 'Mexico', 1796681400, 1796681400, -99.0, 19.4, 0, true, 5, 90, 0, null, null, null, false, 0, 2],
+] };
+describe('OpenSky parser (documented format)', () => {
   const r = parseOpenSky(osky as never, 3996);
-  it('parses aircraft with positions and keeps the credit count', () => { expect(r.aircraft.length).toBeGreaterThan(5); expect(r.remaining).toBe(3996); expect(r.source).toBe('opensky'); });
+  it('parses aircraft with positions and keeps the credit count', () => { expect(r.aircraft.length).toBe(3); expect(r.remaining).toBe(3996); expect(r.source).toBe('opensky'); });
   it('trims callsigns and keeps SI units', () => {
-    const a = r.aircraft.find(x => x.callsign === 'MXA2993')!;
+    const a = r.aircraft.find(x => x.callsign === 'TEST123')!;
     expect(a).toBeTruthy(); expect(a.altGeoM).toBeCloseTo(8854.44, 1); expect(a.gsMs).toBeCloseTo(224.65, 2); expect(a.trackDeg).toBeCloseTo(74.6, 1); expect(a.onGround).toBe(false);
   });
   it('age is the time between the position report and the answer', () => { for (const a of r.aircraft) { expect(a.ageS).toBeGreaterThanOrEqual(0); expect(a.ageS).toBeLessThan(600); } });

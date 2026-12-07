@@ -109,7 +109,7 @@ function start() {
     else { const c = Cesium.Cartographic.fromCartesian(viewer.camera.position); lat = Cesium.Math.toDegrees(c.latitude); lon = Cesium.Math.toDegrees(c.longitude); }
     curPos = [lat, lon];
     traffic.preset = presetSel.value as PresetName; traffic.mslOffset = sim.running ? sim.model.mslOffset : fxOffset;
-    traffic.tick(lat, lon); $('tfcStatus').textContent = traffic.enabled ? `${traffic.status}\nData: adsb.lol (ODbL)` : 'traffic off'; renderTfc();
+    traffic.tick(lat, lon); $('tfcStatus').textContent = traffic.enabled ? traffic.status : 'traffic off'; renderTfc();
     weather.tick(lat, lon); showWx();
     const cond = weather.conditions;
     const agl = sim.running ? sim.model.out.aglM : Cesium.Cartographic.fromCartesian(viewer.camera.position).height;
