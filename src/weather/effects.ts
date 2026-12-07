@@ -5,17 +5,21 @@ import { mulberry32 } from './turbulence';
 import { PRESETS, type PresetName } from '../core/presets';
 
 // Visual weather: fog from visibility, cloud sprites from METAR layers, sun from the real clock.
+// FOG_GAIN > 1 makes fog look stronger than the strict 2% contrast rule. Tuned by eye (the strict value looked too weak). Raise for denser fog.
+const FOG_GAIN = 1.5;
 const CELL_M = 2500, M_PER_DEG = 111320, COS_LAT = Math.cos(23 * Math.PI / 180); // fixed grid scale, good enough for Mexico (14N-33N)
 // Fraction of grid cells that hold a cloud. FEW = 1-2 oktas, SCT = 3-4, BKN = 5-7, OVC = 8.
 const COVERAGE: Record<CloudLayer['cover'], number> = { FEW: 0.18, SCT: 0.42, BKN: 0.72, OVC: 1, VV: 1 };
 
 export class WeatherFx {
   private clouds: Cesium.CloudCollection;
+  private fogBase = 0;
   private key = ''; private lastPos: [number, number] = [NaN, NaN];
   count = 0;
 
   constructor(private viewer: Cesium.Viewer) {
     this.clouds = viewer.scene.primitives.add(new Cesium.CloudCollection({ noiseDetail: 8 }));
+    viewer.scene.preUpdate.addEventListener(() => this.frame());
     viewer.scene.globe.enableLighting = true; // real sun position lights the globe, night side is dark
   }
 
@@ -24,13 +28,24 @@ export class WeatherFx {
   // Shader (Cesium czm_fog): fog = 1 - exp(-((m*s + m) * s * (1+m))), s = distance * density. With m = 1, fog is 98% at s = 0.985,
   // which is the Koschmieder "2% contrast" rule, so density = 0.985 / visibility. Cesium also fades fog as the view tilts down
   // (factor 1 - |cos of angle to the vertical|).
-  // Real fog and haze are a low layer, so density falls off with height above ground. Layer depth is an ESTIMATE: 300 m for fog
-  // (under 2 km visibility), 800 m for mist, 2,000 m for haze. Visibility is clamped to 300 m .. 60 km.
+  // Real fog and haze are a low layer, so density falls off with height above ground. Layer depth is an ESTIMATE: 1,200 m for fog
+  // (under 2 km visibility), 2,000 m for mist, 3,000 m for haze, full strength below that and fading above. Visibility is clamped to 300 m .. 60 km.
   setFog(visM: number, aglM: number) {
     const f = this.viewer.scene.fog, v = Math.min(60000, Math.max(300, visM));
     f.enabled = true; f.heightFalloff = 0; f.heightScalar = 1; f.visualDensityScalar = 1;
-    const H = v < 2000 ? 300 : v < 5000 ? 800 : 2000;
-    f.density = (0.985 / v) * Math.exp(-Math.max(0, Number.isFinite(aglM) ? aglM : 0) / H);
+    // Fog layer depth (ESTIMATE): full strength up to H above ground, then it fades out over another H.
+    const H = v < 2000 ? 1200 : v < 5000 ? 2000 : 3000;
+    const above = Math.max(0, (Number.isFinite(aglM) ? aglM : 0) - H);
+    this.fogBase = FOG_GAIN * (0.985 / v) * Math.exp(-above / H);
+  }
+
+  // Runs every frame before Cesium updates its fog. Cesium multiplies density by (1 - |cos of the angle between the view direction and
+  // straight down|), which weakens fog a lot when looking down at the ground from a plane. Divide that factor back out (not below 0.3).
+  private frame() {
+    const cam = this.viewer.camera, f = this.viewer.scene.fog;
+    const n = Cesium.Cartesian3.normalize(cam.positionWC, new Cesium.Cartesian3());
+    const tilt = 1 - Math.abs(Cesium.Cartesian3.dot(cam.directionWC, n));
+    f.density = this.fogBase / Math.max(0.3, tilt);
   }
 
   setSun(date: Date) { this.viewer.clock.currentTime = Cesium.JulianDate.fromDate(date); this.viewer.clock.shouldAnimate = false; }
