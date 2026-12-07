@@ -26,7 +26,7 @@ Not done or limited (honest):
 - Mountain wave ignores ridge direction. Shear uses only pressure-level winds (layers 1-3 km thick), so thin shear layers are missed.
 - Between stations, clouds and visibility come from the nearest station only (up to 150 km). Open-Meteo cloud cover is not drawn.
 - Cloud sprites cost GPU time: not measured on the iPad yet.
-- The Cloudflare Worker is written and type-checked but not deployed (needs the user's account). Until then the deployed site has no METAR, only Open-Meteo.
+- Cloudflare Worker DEPLOYED (2026-12-07): https://cielo-mx-wx.cielo-mx.workers.dev (account of the user; subdomain `cielo-mx`). Checked: CORS only for dave-rodt.github.io, localhost and trycloudflare; other paths 404; unknown parameters 400; 60 s edge cache. GitHub variable VITE_WX_API set; site redeployed with it. Redeploy the Worker with `npm run worker:deploy`. Cloudflare skills plugin installed in Claude Code (`cloudflare@cloudflare`, user scope).
 - The headless test uses a dummy Cesium token, so terrain and imagery were not seen with the weather.
 
 ## Phase 2 (jet, flight model, HUD, controls)
