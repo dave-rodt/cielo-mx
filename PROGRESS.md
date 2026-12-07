@@ -10,8 +10,12 @@
 - GitHub Pages deploy workflow. iPad dev link through `npm run tunnel`.
 - Smoke tests: geo math and airport data (4 passing).
 
+### Verified on the Mac (user)
+- Spawn on runway works in one click and lines up under the user. Imagery streams in after arrival (network-bound, expected).
+- Spawn waits for World Terrain, corrects height, shows a "Loading terrain…" status.
+- Dev server serves minified Cesium (was unminified, slow).
+
 ### Not verified yet
-- Nothing has been looked at in a real browser. Needs the user's Cesium ion token.
 - iPad and HD 530 PC fps and memory: not measured.
 
 ### Next (user steps)
@@ -27,6 +31,7 @@
 - Token is read from a build variable or typed once into the page (localStorage).
 
 ## Known issues
+- Imagery loads progressively after a spawn. Phase 2 will prioritize tiles along the flight path and lower detail at speed.
 - Preset values are first guesses. Tune after iPad measurements.
 
 ## Measurements
