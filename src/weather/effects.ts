@@ -5,50 +5,76 @@ import { mulberry32 } from './turbulence';
 import { PRESETS, type PresetName } from '../core/presets';
 
 // Visual weather: fog from visibility, cloud sprites from METAR layers, sun from the real clock.
-// FOG_GAIN > 1 makes fog look stronger than the strict 2% contrast rule. Tuned by eye (the strict value looked too weak). Raise for denser fog.
-const FOG_GAIN = 1.5;
+// FOG_GAIN: 1 = fog is 98% at the reported visibility. Raise (for example 1.3) for denser fog.
+const FOG_GAIN = 1.0;
 const CELL_M = 2500, M_PER_DEG = 111320, COS_LAT = Math.cos(23 * Math.PI / 180); // fixed grid scale, good enough for Mexico (14N-33N)
 // Fraction of grid cells that hold a cloud. FEW = 1-2 oktas, SCT = 3-4, BKN = 5-7, OVC = 8.
 const COVERAGE: Record<CloudLayer['cover'], number> = { FEW: 0.18, SCT: 0.42, BKN: 0.72, OVC: 1, VV: 1 };
 
 export class WeatherFx {
   private clouds: Cesium.CloudCollection;
-  private fogBase = 0;
+  private invVis = 0; sunElevDeg = 45; private fogMat: Cesium.Material;
   private key = ''; private lastPos: [number, number] = [NaN, NaN];
   count = 0;
 
   constructor(private viewer: Cesium.Viewer) {
     this.clouds = viewer.scene.primitives.add(new Cesium.CloudCollection({ noiseDetail: 8 }));
     viewer.scene.preUpdate.addEventListener(() => this.frame());
+    // Fog is drawn by a material on the globe: it shades only the ground, so the aircraft and clouds stay sharp.
+    // The material is blended over the imagery with alpha = fog amount (see setFog).
+    this.fogMat = new Cesium.Material({ fabric: { type: 'CieloFog', uniforms: { invVis: 0, fogColor: new Cesium.Cartesian3(0.8, 0.82, 0.85) },
+      source: `czm_material czm_getMaterial(czm_materialInput materialInput) {
+        czm_material m = czm_getDefaultMaterial(materialInput);
+        float s = length(materialInput.positionToEyeEC) * invVis;
+        m.diffuse = fogColor; m.alpha = clamp(1.0 - exp(-3.912 * s * s), 0.0, 1.0); return m; }` } });
+    viewer.scene.globe.material = this.fogMat;
     viewer.scene.globe.enableLighting = true; // real sun position lights the globe, night side is dark
   }
 
-  // Fog from visibility. Cesium scales fog density by camera height (heightScalar 0.001, falloff 0.59) and by a visual factor 0.15,
-  // which made a 1 km visibility almost invisible. Those factors are cancelled here (falloff 0, scalar 1, visual 1).
-  // Shader (Cesium czm_fog): fog = 1 - exp(-((m*s + m) * s * (1+m))), s = distance * density. With m = 1, fog is 98% at s = 0.985,
-  // which is the Koschmieder "2% contrast" rule, so density = 0.985 / visibility. Cesium also fades fog as the view tilts down
-  // (factor 1 - |cos of angle to the vertical|).
-  // Real fog and haze are a low layer, so density falls off with height above ground. Layer depth is an ESTIMATE: 1,200 m for fog
-  // (under 2 km visibility), 2,000 m for mist, 3,000 m for haze, full strength below that and fading above. Visibility is clamped to 300 m .. 60 km.
+  // Fog from visibility. Cesium's built-in fog was not usable: its color comes from ground-atmosphere scattering (dark navy at low
+  // altitude, and the atmosphere settings do not change it), and it removes fully fogged tiles, leaving dark holes. A screen
+  // post-process was also tried, but Cesium's depth texture lacks ordinary primitives (the aircraft), so it fogged the aircraft.
+  // So: a material on the globe blends the ground toward a light gray fog color with
+  //   fog = 1 - exp(-3.912 * (distance / visibility)^2)   (98% at the visibility distance, Koschmieder 2% contrast; clear nearby).
+  // Cesium's own fog stays on only to skip loading tiles beyond 2 x visibility (renderable = false: it draws nothing).
+  // The sky atmosphere is washed out (less saturated, brighter) as visibility drops, so the horizon blends with the ground fog.
+  // Fog is a low layer: full strength up to H above ground, then it fades over another H. Layer depth is an ESTIMATE:
+  // 1,200 m for fog (under 2 km visibility), 2,000 m for mist, 3,000 m for haze. Visibility is clamped to 300 m .. 60 km.
   setFog(visM: number, aglM: number) {
-    const f = this.viewer.scene.fog, v = Math.min(60000, Math.max(300, visM));
-    f.enabled = true; f.heightFalloff = 0; f.heightScalar = 1; f.visualDensityScalar = 1;
-    // Fog layer depth (ESTIMATE): full strength up to H above ground, then it fades out over another H.
+    const v = Math.min(60000, Math.max(300, visM));
     const H = v < 2000 ? 1200 : v < 5000 ? 2000 : 3000;
-    const above = Math.max(0, (Number.isFinite(aglM) ? aglM : 0) - H);
-    this.fogBase = FOG_GAIN * (0.985 / v) * Math.exp(-above / H);
+    const layer = Math.exp(-Math.max(0, (Number.isFinite(aglM) ? aglM : 0) - H) / H);
+    this.invVis = FOG_GAIN * layer / v;
+    this.fogMat.uniforms.invVis = this.invVis;
+    const sky = Math.min(1, Math.max(0, 2000 * this.invVis - 0.15 * layer)); // 0 = clear sky, 1 = thick fog
+    const at = this.viewer.scene.skyAtmosphere;
+    if (at) { at.saturationShift = -0.8 * sky; at.brightnessShift = 0.1 * sky; }
+    const f = this.viewer.scene.fog;
+    f.enabled = true; f.renderable = false; f.heightFalloff = 0; f.heightScalar = 1;
   }
 
-  // Runs every frame before Cesium updates its fog. Cesium multiplies density by (1 - |cos of the angle between the view direction and
-  // straight down|), which weakens fog a lot when looking down at the ground from a plane. Divide that factor back out (not below 0.3).
+  // Runs every frame before Cesium updates its fog (used for tile culling only). Cesium multiplies density by
+  // (1 - |cos of the angle to the vertical|); divide that back out (not below 0.3).
   private frame() {
     const cam = this.viewer.camera, f = this.viewer.scene.fog;
     const n = Cesium.Cartesian3.normalize(cam.positionWC, new Cesium.Cartesian3());
     const tilt = 1 - Math.abs(Cesium.Cartesian3.dot(cam.directionWC, n));
-    f.density = this.fogBase / Math.max(0.3, tilt);
+    f.density = 2.0 * this.invVis / Math.max(0.3, tilt);
   }
 
-  setSun(date: Date) { this.viewer.clock.currentTime = Cesium.JulianDate.fromDate(date); this.viewer.clock.shouldAnimate = false; }
+  // Real sun: sets the clock (Cesium lights the globe from it) and the fog color. Sun elevation uses Cesium's own sun position (error under 0.5 degrees).
+  setSun(date: Date, latDeg: number, lonDeg: number) {
+    this.viewer.clock.currentTime = Cesium.JulianDate.fromDate(date); this.viewer.clock.shouldAnimate = false;
+    const jd = this.viewer.clock.currentTime;
+    const sunI = Cesium.Simon1994PlanetaryPositions.computeSunPositionInEarthInertialFrame(jd);
+    const m = Cesium.Transforms.computeTemeToPseudoFixedMatrix(jd);
+    const sun = Cesium.Cartesian3.normalize(Cesium.Matrix3.multiplyByVector(m, sunI, new Cesium.Cartesian3()), new Cesium.Cartesian3());
+    const up = Cesium.Cartesian3.normalize(Cesium.Cartesian3.fromDegrees(lonDeg, latDeg, 0), new Cesium.Cartesian3());
+    this.sunElevDeg = Math.asin(Math.max(-1, Math.min(1, Cesium.Cartesian3.dot(sun, up)))) * 180 / Math.PI;
+    // Daylight fog is light gray. It dims from +10 degrees down to -6 degrees (end of civil twilight) and stays dark at night.
+    const b = Math.min(1, Math.max(0.04, 0.04 + (this.sunElevDeg + 6) / 16 * 0.96));
+    this.fogMat.uniforms.fogColor = new Cesium.Cartesian3(0.80 * b, 0.82 * b, 0.85 * b);
+  }
 
   // Rebuild cloud sprites when the aircraft moved 1.5 km, the layers changed, or the preset changed.
   // mslOffset converts sea-level altitude to ellipsoid height (h = msl - mslOffset).

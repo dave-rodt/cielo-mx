@@ -92,7 +92,7 @@ export class Weather {
     if (mt?.tempC != null) dT = mt.tempC + 273.15 - isa(mt.elevM).T; else if (om) dT = om.temp2mC + 273.15 - isa(om.elevM).T;
     return {
       profile, // An observed METAR wins over the model: no gust in the report means no gust. The model gust is used only without a METAR.
-      gustMs: Math.max(speed, mt ? (mt.gustMs ?? speed) : (om?.gust10Ms ?? speed)), visM: mt?.visM ?? 16000, clouds: mt?.clouds ?? [], groundElevM: elev,
+      gustMs: Math.max(speed, mt ? (mt.gustMs ?? speed) : (om?.gust10Ms ?? speed)), visM: mt ? (mt.visCapped ? 40000 : mt.visM) : 40000, clouds: mt?.clouds ?? [], groundElevM: elev,
       dT, capeJkg: om?.capeJkg ?? 0, turbOverride: null, surfaceWindMs: speed,
       cloudPct: mt ? Math.max(0, ...mt.clouds.map(c => COVER_PCT[c.cover])) : Math.max(om?.cloudLow ?? 0, om?.cloudMid ?? 0),
       cb: !!mt && /(FEW|SCT|BKN|OVC)\d{3}(CB|TCU)/.test(mt.raw), label: this.mode.toUpperCase(), estimated: est,

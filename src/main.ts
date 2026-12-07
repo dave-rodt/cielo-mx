@@ -85,7 +85,7 @@ function start() {
     const cond = weather.conditions;
     const agl = sim.running ? sim.model.out.aglM : Cesium.Cartographic.fromCartesian(viewer.camera.position).height;
     fx.setFog(cond.visM, agl);
-    fx.setSun(clockFor(lon));
+    fx.setSun(clockFor(lon), lat, lon);
     fx.updateClouds(cond, lat, lon, sim.running ? sim.model.mslOffset : fxOffset, presetSel.value as PresetName);
   }, 1000);
 
