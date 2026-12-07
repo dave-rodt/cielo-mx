@@ -6,6 +6,11 @@ Testing decision: Mac only in Phases 2-5. One 10-minute iPad check after Phase 4
 Control decision: iPad uses tilt-to-steer. Bluetooth controller later.
 Sounds: synthesized in code (Web Audio), in Phase 5. FlightGear sounds not used (mixed licenses).
 
+## To revisit later
+- Fog: user says "okish" (2026-12-07). Revisit look and strength (FOG_GAIN, fog color, sky tint, layer depth), night behavior, clouds inside fog.
+- Pressure (METAR altimeter) is not used for altitude or air density.
+- Weather proxy (Cloudflare Worker) is live; METAR/TAF/PIREP on the deployed site not yet checked by the user.
+
 ## Phase 3 (live weather and turbulence)
 Verified 2026-12-07:
 - aviationweather.gov sends no CORS headers; its docs say cross-origin is not permitted. Limit 100/min. So a proxy is needed (Cloudflare Worker in /worker, Vite proxy in dev).
