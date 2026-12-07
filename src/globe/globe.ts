@@ -91,7 +91,6 @@ async function groundHeight(viewer: Cesium.Viewer, lat: number, lon: number, fal
 }
 
 export type SpawnKind = 'ground' | 'final';
-let saved: { spin: number; translate: number; zoom: number } | undefined;
 let spawnId = 0; // a newer spawn cancels the older one
 export async function spawn(viewer: Cesium.Viewer, a: Airport, r: Runway, end: RunwayEnd, kind: SpawnKind, status: (msg: string) => void = () => {}) {
   const id = ++spawnId;
@@ -106,36 +105,34 @@ export async function spawn(viewer: Cesium.Viewer, a: Airport, r: Runway, end: R
     pitch = -3;
   }
   let placed = Cesium.Cartesian3.ZERO;
-  // Cesium keeps gliding the camera after a drag or zoom (inertia). That glide would carry the camera
-  // off the runway, so zero it for 2 s around the jump and cancel any camera flight.
+  // While terrain is still coarse, Cesium's collision check can push the camera up (the camera ends up
+  // below the rough ground). Cesium also keeps gliding after a drag. So for the load, freeze user input,
+  // turn collision off, and place the camera again once the real ground is there.
   const ctl = viewer.scene.screenSpaceCameraController;
-  saved ??= { spin: ctl.inertiaSpin, translate: ctl.inertiaTranslate, zoom: ctl.inertiaZoom }; // defaults, kept across quick repeat spawns
-  const keep = saved;
-  ctl.inertiaSpin = ctl.inertiaTranslate = ctl.inertiaZoom = 0;
   viewer.camera.cancelFlight();
-  setTimeout(() => { ctl.inertiaSpin = keep.spin; ctl.inertiaTranslate = keep.translate; ctl.inertiaZoom = keep.zoom; }, 2000);
+  ctl.enableInputs = false; ctl.enableCollisionDetection = false;
+  const release = () => { if (id === spawnId) { ctl.enableInputs = true; ctl.enableCollisionDetection = true; } };
   const place = (groundM: number) => {
     placed = Cesium.Cartesian3.fromDegrees(lon, lat, groundM + up);
     viewer.camera.setView({ destination: placed,
       orientation: { heading: Cesium.Math.toRadians(hdg), pitch: Cesium.Math.toRadians(pitch), roll: 0 } });
   };
-  const untouched = () => id === spawnId && Cesium.Cartesian3.distance(placed, viewer.camera.position) < 20;
-
-  // 1. Move at once using the dataset elevation (within a few metres of the real ground).
+  // 1. Move at once using the dataset elevation (a rough guess: it is height above sea level, not the ellipsoid).
   const datasetM = end.elevM ?? a.elevM;
   place(datasetM);
   status('Loading terrain…');
-
-  // 2. Once World Terrain is ready, correct the height. Skipped if the user has moved the camera.
-  const ready = await waitFor(() => id !== spawnId || !(viewer.scene.terrainProvider instanceof Cesium.EllipsoidTerrainProvider), 30_000);
   let h = datasetM;
-  if (ready && id === spawnId) {
-    h = await groundHeight(viewer, tLat, tLon, datasetM);
-    if (untouched() && Math.abs(h - datasetM) > 0.5) place(h);
-  }
-
-  // 3. Wait for the tiles around the camera, then clear the message.
-  await waitFor(() => id !== spawnId || viewer.scene.globe.tilesLoaded, 30_000);
-  if (id === spawnId) status(viewer.scene.globe.tilesLoaded ? '' : 'Terrain is slow to load (network).');
+  try {
+    // 2. Once World Terrain is ready, place again at the real terrain height.
+    const ready = await waitFor(() => id !== spawnId || !(viewer.scene.terrainProvider instanceof Cesium.EllipsoidTerrainProvider), 30_000);
+    if (ready && id === spawnId) { h = await groundHeight(viewer, tLat, tLon, datasetM); if (id === spawnId) place(h); }
+    // 3. Wait for the tiles around the camera, then place once more (the camera may have been moved while loading).
+    await waitFor(() => id !== spawnId || viewer.scene.globe.tilesLoaded, 30_000);
+    if (id === spawnId) {
+      const g = await groundHeight(viewer, tLat, tLon, h);
+      h = g; place(g);
+      status(viewer.scene.globe.tilesLoaded ? '' : 'Terrain is slow to load (network).');
+    }
+  } finally { release(); }
   return { heading: hdg, groundHeightM: h };
 }
