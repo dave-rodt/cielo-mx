@@ -1,6 +1,9 @@
 # Progress
 
-## Current phase: 1 (in progress, waiting on user steps)
+## Current phase: 1 done on the Mac. Phase 2 plan awaiting approval.
+
+Deferred by the user (Dec 7, 2026): iPad and HD 530 PC fps and memory measurements. Do them before Phase 7 at the latest.
+Control decision: iPad uses tilt-to-steer. Bluetooth controller later.
 
 ### Done
 - Scaffold: Vite + TypeScript, CesiumJS 1.148.1, Vitest.
