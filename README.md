@@ -45,3 +45,6 @@ Turbulence is always labeled "estimated". It is built from gusts, wind shear, co
 Traffic comes from adsb.lol through the Worker (`/traffic/area`). Tap an aircraft icon or a map marker to see details, press Follow to chase it, press Close to go back.
 Without a key adsb.lol allows 500 requests a day per address and the Worker shares addresses, so traffic can show "source busy". Fix: request a free key at https://www.adsb.lol/mmb (docs: keys give 1,000 requests a day), then in Terminal in this folder run `npx wrangler secret put ADSBLOL_KEY --config worker/wrangler.toml` and paste the key.
 The map uses OpenStreetMap tiles under their tile policy. Keep the attribution visible.
+
+## License
+The code is open source under the MIT License (see `LICENSE`). The data and libraries it uses keep their own licenses: aircraft data from adsb.lol (ODbL 1.0), weather from aviationweather.gov and Open-Meteo (CC BY 4.0), map tiles from OpenStreetMap contributors, CesiumJS (Apache-2.0), Leaflet (BSD-2-Clause). See `CREDITS.md`. The MIT License covers this project's code only, not that data.
