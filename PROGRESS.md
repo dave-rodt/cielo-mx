@@ -6,6 +6,10 @@ Testing decision: Mac only in Phases 2-5. One 10-minute iPad check after Phase 4
 Control decision: iPad uses tilt-to-steer. Bluetooth controller later.
 Sounds: synthesized in code (Web Audio), in Phase 5. FlightGear sounds not used (mixed licenses).
 
+## Phase 4 (live traffic): approved, building next
+User answers (2026-12-07): OpenSky account OK, plane icons OK (preview in docs/icons-preview.html), Leaflet + OSM OK. User wants the world to feel more alive: ideas offered (traffic, clouds drifting with wind, night city lights, optional 3D buildings on High, sound in Phase 5, 2D map animation). User has not yet chosen which ones.
+OpenSky API client created by the user. Credentials file `credentials_opensky.json` sits in the project folder, git-ignored (`credentials*.json` in .gitignore), never committed. Secrets `OPENSKY_CLIENT_ID` and `OPENSKY_CLIENT_SECRET` are set on the Worker `cielo-mx-wx`. Verified: token request 200 (30 min lifetime), `/states/all` call 200 with 39 aircraft in a box over central Mexico, 3,998 credits left of 4,000 (standard account). Suggest the user moves the credentials file out of the repo folder.
+
 ## To revisit later
 - Fog: user says "okish" (2026-12-07). Revisit look and strength (FOG_GAIN, fog color, sky tint, layer depth), night behavior, clouds inside fog.
 - Pressure (METAR altimeter) is not used for altitude or air density.

@@ -4,3 +4,7 @@ dist
 .DS_Store
 worker/.wrangler
 .dev.vars
+
+# Never commit credentials
+credentials*.json
+*.secret
