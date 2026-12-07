@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --host",
     "tunnel": "cloudflared tunnel --url http://localhost:5173",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/fix-cesium-path.mjs",
     "preview": "vite preview --host",
     "data": "node scripts/build-airports.mjs",
     "test": "vitest run"
