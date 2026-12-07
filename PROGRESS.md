@@ -16,7 +16,7 @@ Verified 2026-12-07:
 Built:
 - Data: METAR/TAF/PIREP parsers (real fixtures), Open-Meteo client, wind profile (METAR surface + pressure levels, underground levels skipped), nearest-station logic, 10-minute refresh, refresh after moving 40 km or spawning, localStorage cache for offline start.
 - Wind and gusts push the aircraft (headwind shortens the takeoff roll, test). Temperature offset from the METAR sets air density.
-- Visibility sets fog (Koschmieder, density = 1.98 / visibility). METAR cloud layers drawn as Cesium cloud sprites, capped per preset. Real sun lights the globe.
+- Visibility sets fog. First version was too weak (Cesium scales density by height, 0.001 and 0.15). Now those factors are cancelled and density = 0.985 / visibility, fading with height above ground (layer depth 300 m fog, 800 m mist, 2,000 m haze, estimated). Clouds beyond 1.5x visibility are hidden. User tested v1 on the Mac: wind, turbulence, manual mode, time of day all fine; fog was too weak. v2 NOT yet seen by a person (headless test could not render the globe). METAR cloud layers drawn as Cesium cloud sprites, capped per preset. Real sun lights the globe.
 - Turbulence estimate: gusts, wind shear between levels, convection (CB in the METAR or CAPE), mountain wave (wind speed x terrain relief within 10 km), pilot reports. Shown in the HUD as "estimated" with its top causes. Felt as aircraft motion (gust noise) and camera shake. Categories: 0.1 / 0.3 / 0.5 EDR.
 - Modes: Live, Frozen, Manual (wind, gust, visibility, clouds, turbulence). Time: real or custom local hour.
 - Self-checks: 37 tests (parsers on real data, wind, gusts, turbulence sources, flight in turbulence).

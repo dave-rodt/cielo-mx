@@ -19,12 +19,18 @@ export class WeatherFx {
     viewer.scene.globe.enableLighting = true; // real sun position lights the globe, night side is dark
   }
 
-  // Koschmieder: contrast falls to 2% at the visibility distance. Cesium fog = 1 - exp(-(distance * density)^2).
-  // Source: Cesium Fog / czm_fog shader. Visibility is clamped to 300 m .. 60 km.
-  setFog(visM: number) {
-    const f = this.viewer.scene.fog;
-    f.enabled = true;
-    f.density = 1.978 / Math.min(60000, Math.max(300, visM));
+  // Fog from visibility. Cesium scales fog density by camera height (heightScalar 0.001, falloff 0.59) and by a visual factor 0.15,
+  // which made a 1 km visibility almost invisible. Those factors are cancelled here (falloff 0, scalar 1, visual 1).
+  // Shader (Cesium czm_fog): fog = 1 - exp(-((m*s + m) * s * (1+m))), s = distance * density. With m = 1, fog is 98% at s = 0.985,
+  // which is the Koschmieder "2% contrast" rule, so density = 0.985 / visibility. Cesium also fades fog as the view tilts down
+  // (factor 1 - |cos of angle to the vertical|).
+  // Real fog and haze are a low layer, so density falls off with height above ground. Layer depth is an ESTIMATE: 300 m for fog
+  // (under 2 km visibility), 800 m for mist, 2,000 m for haze. Visibility is clamped to 300 m .. 60 km.
+  setFog(visM: number, aglM: number) {
+    const f = this.viewer.scene.fog, v = Math.min(60000, Math.max(300, visM));
+    f.enabled = true; f.heightFalloff = 0; f.heightScalar = 1; f.visualDensityScalar = 1;
+    const H = v < 2000 ? 300 : v < 5000 ? 800 : 2000;
+    f.density = (0.985 / v) * Math.exp(-Math.max(0, Number.isFinite(aglM) ? aglM : 0) / H);
   }
 
   setSun(date: Date) { this.viewer.clock.currentTime = Cesium.JulianDate.fromDate(date); this.viewer.clock.shouldAnimate = false; }
@@ -32,8 +38,9 @@ export class WeatherFx {
   // Rebuild cloud sprites when the aircraft moved 1.5 km, the layers changed, or the preset changed.
   // mslOffset converts sea-level altitude to ellipsoid height (h = msl - mslOffset).
   updateClouds(cond: Conditions, latDeg: number, lonDeg: number, mslOffset: number, preset: PresetName) {
+    const reach = Math.max(2500, cond.visM * 1.5); // clouds farther than this would be lost in the haze (they are not fogged by Cesium)
     const p = PRESETS[preset];
-    const key = JSON.stringify([cond.clouds.map(c => [c.cover, Math.round(c.baseM / 50)]), Math.round(cond.groundElevM / 50), preset, Math.round(mslOffset / 20)]);
+    const key = JSON.stringify([cond.clouds.map(c => [c.cover, Math.round(c.baseM / 50)]), Math.round(cond.groundElevM / 50), preset, Math.round(mslOffset / 20), Math.round(reach / 500)]);
     const moved = Math.hypot((latDeg - this.lastPos[0]) * M_PER_DEG, (lonDeg - this.lastPos[1]) * M_PER_DEG * COS_LAT);
     if (key === this.key && !(moved > 1500)) return;
     this.key = key; this.lastPos = [latDeg, lonDeg];
@@ -48,7 +55,7 @@ export class WeatherFx {
         if (rnd() > COVERAGE[layer.cover]) continue;
         const lon = (ix + rnd()) * CELL_M / (M_PER_DEG * COS_LAT), lat = (iy + rnd()) * CELL_M / M_PER_DEG;
         const d = Math.hypot((lat - latDeg) * M_PER_DEG, (lon - lonDeg) * M_PER_DEG * COS_LAT);
-        if (d <= p.cloudRadiusM) cands.push({ d, lat, lon, layer, li, rnd });
+        if (d <= Math.min(p.cloudRadiusM, reach)) cands.push({ d, lat, lon, layer, li, rnd });
       }
     });
     cands.sort((a, b) => a.d - b.d); // nearest first, so the cap removes the far ones

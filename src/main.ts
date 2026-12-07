@@ -83,7 +83,8 @@ function start() {
     else { const c = Cesium.Cartographic.fromCartesian(viewer.camera.position); lat = Cesium.Math.toDegrees(c.latitude); lon = Cesium.Math.toDegrees(c.longitude); }
     weather.tick(lat, lon); showWx();
     const cond = weather.conditions;
-    fx.setFog(cond.visM);
+    const agl = sim.running ? sim.model.out.aglM : Cesium.Cartographic.fromCartesian(viewer.camera.position).height;
+    fx.setFog(cond.visM, agl);
     fx.setSun(clockFor(lon));
     fx.updateClouds(cond, lat, lon, sim.running ? sim.model.mslOffset : fxOffset, presetSel.value as PresetName);
   }, 1000);
