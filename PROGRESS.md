@@ -3,6 +3,7 @@
 ## Current phase: 1 done on the Mac. Phase 2 plan awaiting approval.
 
 Deferred by the user (Dec 7, 2026): iPad and HD 530 PC fps and memory measurements. Do them before Phase 7 at the latest.
+Testing decision: Mac only in Phases 2-5. One 10-minute iPad check after Phase 4. Full iPad and HD 530 tests before Phase 7 is signed off. Tilt-to-steer stays untested until an iPad check.
 Control decision: iPad uses tilt-to-steer. Bluetooth controller later.
 
 ### Done
