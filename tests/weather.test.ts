@@ -1,0 +1,58 @@
+import { describe, it, expect } from 'vitest';
+import metarJson from './fixtures/metar.json';
+import omJson from './fixtures/openmeteo.json';
+import { parseMetar, parseMetars, parsePireps } from '../src/weather/awc';
+import { parseOm, omUrl } from '../src/weather/openmeteo';
+import { windVector, buildProfile, windAt } from '../src/weather/wind';
+
+describe('METAR parser (real fixtures from aviationweather.gov)', () => {
+  const ms = parseMetars(metarJson);
+  const by = (id: string) => ms.find(m => m.icao === id)!;
+  it('parses all fixture stations', () => { expect(ms.length).toBe(metarJson.length); });
+  it('converts units: knots to m/s, miles to meters, feet to meters', () => {
+    const m = by('MMVR'); // 01017G27KT 5SM FEW060
+    expect(m.windMs).toBeCloseTo(17 * 0.514444, 2);
+    expect(m.gustMs).toBeCloseTo(27 * 0.514444, 2);
+    expect(m.visM).toBeCloseTo(5 * 1609.344, 0);
+    expect(m.clouds[0]).toEqual({ cover: 'FEW', baseM: 6000 * 0.3048 });
+  });
+  it('keeps multiple cloud layers', () => { expect(by('MMQT').clouds.map(c => c.cover)).toEqual(['SCT', 'BKN']); });
+  it('handles variable wind, "10+" visibility and missing gust', () => {
+    const m = parseMetar({ icaoId: 'TEST', lat: 1, lon: 2, obsTime: 1, wdir: 'VRB', wspd: 3, visib: '10+', clouds: [], elev: 5 })!;
+    expect(m.windDirDeg).toBeNull(); expect(m.gustMs).toBeNull(); expect(m.visCapped).toBe(true); expect(m.visM).toBeCloseTo(16093, -1);
+  });
+  it('rejects records without a position', () => { expect(parseMetar({ icaoId: 'X' })).toBeNull(); });
+});
+
+describe('PIREP parser', () => {
+  it('keeps only reports with a turbulence intensity', () => {
+    const p = parsePireps([{ lat: 20, lon: -100, obsTime: 5, tbInt1: 'MOD', rawOb: 'a' }, { lat: 20, lon: -100, obsTime: 5, rawOb: 'b' }, { lat: 20, lon: -100, obsTime: 5, tbInt1: 'NEG' }]);
+    expect(p.map(x => x.turbulence)).toEqual([2, 0]);
+  });
+});
+
+describe('Open-Meteo parser', () => {
+  const om = parseOm(omJson, 0)!;
+  it('reads surface values and 10 pressure levels, sorted by height', () => {
+    expect(om.levels.length).toBe(10);
+    for (let i = 1; i < om.levels.length; i++) expect(om.levels[i].heightM).toBeGreaterThan(om.levels[i - 1].heightM);
+    expect(om.elevM).toBeGreaterThan(2000); // Mexico City
+    expect(om.capeJkg).toBeGreaterThanOrEqual(0);
+  });
+  it('builds a URL with every pressure level', () => { expect(omUrl(19.4, -99.1)).toContain('wind_speed_250hPa'); });
+});
+
+describe('wind', () => {
+  it('wind FROM west blows toward east', () => {
+    const w = windVector(10, 270); expect(w.u).toBeCloseTo(10, 5); expect(w.v).toBeCloseTo(0, 5);
+    const n = windVector(10, 0); expect(n.v).toBeCloseTo(-10, 5); // from north = toward south
+  });
+  it('skips underground pressure levels and interpolates', () => {
+    const om = parseOm(omJson, 0)!;
+    const p = buildProfile({ elevM: 2230, speedMs: 2, dirDeg: 100 }, om);
+    expect(p[0].hMsl).toBe(2240);
+    expect(p.every(q => q.hMsl >= 2240)).toBe(true);
+    const mid = windAt([{ hMsl: 0, u: 0, v: 0 }, { hMsl: 1000, u: 10, v: 20 }], 500);
+    expect(mid).toEqual([10, 5, 0]); // NED: north 10, east 5
+  });
+});

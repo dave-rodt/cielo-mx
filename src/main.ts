@@ -8,6 +8,7 @@ import { Sim } from './sim';
 import { Controls } from './ui/controls';
 import { Hud } from './ui/hud';
 import { mountTouchUI } from './ui/touch';
+import { Weather } from './weather/weather';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -52,6 +53,17 @@ function start() {
   mountTouchUI($('touch'), controls);
   $('panel').querySelector('strong')!.addEventListener('click', () => $('panel').classList.toggle('collapsed'));
 
+  const weather = new Weather();
+  const showWx = () => { $('wx').textContent = weather.describe(); };
+  weather.onChange = showWx; showWx();
+  setInterval(() => {
+    // Position for weather: the aircraft when flying, otherwise the camera.
+    let lat: number, lon: number;
+    if (sim.running) { lat = sim.model.lat * 180 / Math.PI; lon = sim.model.lon * 180 / Math.PI; }
+    else { const c = Cesium.Cartographic.fromCartesian(viewer.camera.position); lat = Cesium.Math.toDegrees(c.latitude); lon = Cesium.Math.toDegrees(c.longitude); }
+    weather.tick(lat, lon); showWx();
+  }, 1000);
+
   let lastKind: 'ground' | 'final' = 'ground';
   let spawning = false;
   const go = async (kind: 'ground' | 'final') => {
@@ -79,5 +91,5 @@ function start() {
       `alt ${c.height.toFixed(0)} m (ellipsoid), ${agl} m above ground\n` +
       `tiles ${viewer.scene.globe.tilesLoaded ? 'ready' : 'loading'}`;
   });
-  Object.assign(window, { viewer, sim }); // handy for console debugging and the headless smoke check
+  Object.assign(window, { viewer, sim, weather }); // handy for console debugging and the headless smoke check
 }
