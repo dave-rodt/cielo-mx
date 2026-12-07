@@ -13,6 +13,8 @@
 ### Verified on the Mac (user)
 - Spawn on runway works in one click and lines up under the user. Imagery streams in after arrival (network-bound, expected).
 - Spawn waits for World Terrain, corrects height, shows a "Loading terrain…" status.
+- Spawn freezes input and collision detection while terrain loads, then places the camera at the real terrain height. Fixed wrong-place spawns at MMUN and MMOX. Cause: coarse terrain pushed the camera up. Dataset elevations are above sea level, Cesium heights are ellipsoid, so the dataset value is only a first guess.
+- Deploy fixed: the Cesium plugin copied files to dist/<base>/cesium. scripts/fix-cesium-path.mjs moves them.
 - Dev server serves minified Cesium (was unminified, slow).
 
 ### Not verified yet
