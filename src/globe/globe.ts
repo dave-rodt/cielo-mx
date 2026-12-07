@@ -7,12 +7,15 @@ const NM = 1852;
 
 export function createViewer(container: string): Cesium.Viewer {
   const viewer = new Cesium.Viewer(container, {
-    terrain: Cesium.Terrain.fromWorldTerrain({}),       // Cesium World Terrain (needs ion token)
+    // Cesium World Terrain (needs ion token). Vertex normals let the sun shade slopes; without them lighting is only day and night.
+    // https://cesium.com/learn/cesiumjs/ref-doc/global.html#createWorldTerrainAsync
+    terrain: Cesium.Terrain.fromWorldTerrain({ requestVertexNormals: true }),
     baseLayer: Cesium.ImageryLayer.fromWorldImagery({}), // satellite imagery via ion
     baseLayerPicker: false, geocoder: false, homeButton: false, sceneModePicker: false, navigationHelpButton: false,
     animation: false, timeline: false, fullscreenButton: false, infoBox: false, selectionIndicator: false,
-    requestRenderMode: false,
+    requestRenderMode: false, useDefaultRenderLoop: false, // our own loop below, for the frame cap
   });
+  startRenderLoop(viewer);
   viewer.scene.globe.depthTestAgainstTerrain = true;
   // Mexico overview.
   viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(-101.5, 23.5, 3_500_000) });
@@ -20,12 +23,31 @@ export function createViewer(container: string): Cesium.Viewer {
   return viewer;
 }
 
+// Frame cap. Cesium's own targetFrameRate compares exact intervals, so with display refresh timing jitter a 30 fps cap
+// can miss a refresh and wait for the next (a 50 ms frame). This loop draws on the first refresh that comes at least
+// (1/cap - 4 ms) after the last drawn frame: 30 fps is every 2nd refresh at 60 Hz and every 4th at 120 Hz.
+let fpsCap = 0;
+function startRenderLoop(viewer: Cesium.Viewer) {
+  let last = -1e9;
+  const loop = (t: number) => {
+    if (viewer.isDestroyed()) return;
+    if (!fpsCap || t - last >= 1000 / fpsCap - 4) {
+      last = t;
+      try { viewer.resize(); viewer.render(); }
+      catch (e) { viewer.cesiumWidget.showErrorPanel('An error occurred while rendering. Rendering has stopped.', undefined, String((e as Error)?.stack ?? e)); return; }
+    }
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+
 export function applyPreset(viewer: Cesium.Viewer, name: PresetName) {
   const p = PRESETS[name];
   viewer.scene.globe.tileCacheSize = p.tileCacheSize;
   viewer.scene.globe.maximumScreenSpaceError = p.maxScreenSpaceError;
   viewer.resolutionScale = p.resolutionScale;
-  viewer.scene.postProcessStages.fxaa.enabled = p.fxaa;
+  viewer.scene.msaaSamples = p.msaa; // Cesium clamps this to what the GPU supports
+  fpsCap = p.fpsCap;
 }
 
 function addAirportLabels(viewer: Cesium.Viewer) {

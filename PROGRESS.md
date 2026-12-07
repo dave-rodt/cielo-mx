@@ -1,10 +1,22 @@
 # Progress
 
-## Current phase: 3 built (data, wind, fog, clouds, sun, turbulence, modes). Waiting for the user's Mac test and the Cloudflare Worker deploy.
+## Current phase: 4 built, plus a smoothness and feel pass. Waiting for the user's Mac test, then the 10-minute iPad check.
 
 Testing decision: Mac only in Phases 2-5. One 10-minute iPad check after Phase 4. Full iPad and HD 530 PC tests before Phase 7 is signed off. Tilt-to-steer stays untested until an iPad check.
 Control decision: iPad uses tilt-to-steer. Bluetooth controller later.
 Sounds: synthesized in code (Web Audio), in Phase 5. FlightGear sounds not used (mixed licenses).
+
+## Smoothness and feel pass (2026-12-07): built, waiting for the user's Mac test
+Done (user asked for it between Phase 4 and Phase 5):
+- Frames draw a blend of the last two physics states (physics stays at a fixed 60 Hz), so motion is even when a frame gets 0 or 2 steps.
+- Frame cap per preset: Low and Medium 30 fps, High none. Own render loop in `src/globe/globe.ts` (Cesium's targetFrameRate can miss a refresh with timing jitter). The FPS readout now counts drawn frames and shows the slowest frame each second (hitches show there).
+- MSAA per preset: Low 1, Medium 2, High 4. Cesium 1.148 defaults to 4 and the app never set it. FXAA dropped from High (double smoothing).
+- Chase camera attitude lags the aircraft by 0.3 s (`CHASE_LAG_S` in `src/sim.ts`, a taste value). Cockpit stays rigid.
+- Terrain requested with vertex normals: the sun shades slopes (before, lighting was only day and night). The fog material divides out Cesium's slope lighting so fog stays even (`src/weather/effects.ts`). Not yet seen with real terrain (headless check has no Cesium token).
+- HUD text updates 10 times a second (horizon every frame). Camera math and `bodyFrame` reuse objects instead of creating new ones every frame (fewer Safari garbage-collection pauses).
+- Checks: 54 tests (adds quaternion blend and bodyFrame). Headless Chrome: app starts, spawn on final, 30 fps on Low/Medium with slowest frame 35-37 ms, 60 fps on High, chase camera lags then catches up, cockpit camera at the right spot, no console errors.
+
+Next candidates (not built, decide after the iPad check): water mask (animated ocean) on Medium/High; rebuild clouds at the edges only if the slowest-frame readout shows a hitch every 1.5 km; cockpit head motion with G and look-around (overlaps Phase 6).
 
 ## Phase 4 (live traffic): built, waiting on an adsb.lol key and the user's Mac test
 Built (all pushed):

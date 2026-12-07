@@ -1,5 +1,5 @@
 import * as Cesium from 'cesium';
-import { qRotate, type Q, type V3 } from '../flight/math';
+import type { Q, V3 } from '../flight/math';
 
 // PLACEHOLDER jet drawn from boxes and cylinders (about 150 triangles). It is not a model of a real aircraft.
 // Real low-poly glTF models arrive in Phase 5. Body frame: x forward, y right, z down (up is -z).
@@ -50,17 +50,29 @@ export class AircraftView {
 }
 
 // Body axes expressed in Earth-fixed (ECEF) coordinates, for the model matrix and cameras.
-export function bodyFrame(latRad: number, lonRad: number, hM: number, q: Q) {
-  const sl = Math.sin(latRad), cl = Math.cos(latRad), so = Math.sin(lonRad), co = Math.cos(lonRad);
-  const east: V3 = [-so, co, 0], north: V3 = [-sl * co, -sl * so, cl], up: V3 = [cl * co, cl * so, sl];
-  const toEcef = (ned: V3) => new Cartesian3(
-    east[0] * ned[1] + north[0] * ned[0] - up[0] * ned[2],
-    east[1] * ned[1] + north[1] * ned[0] - up[1] * ned[2],
-    east[2] * ned[1] + north[2] * ned[0] - up[2] * ned[2]);
-  const ex = toEcef(qRotate(q, [1, 0, 0])), ey = toEcef(qRotate(q, [0, 1, 0])), ez = toEcef(qRotate(q, [0, 0, 1]));
-  const pos = Cartesian3.fromRadians(lonRad, latRad, hM);
-  const matrix = Matrix4.fromArray([ex.x, ex.y, ex.z, 0, ey.x, ey.y, ey.z, 0, ez.x, ez.y, ez.z, 0, pos.x, pos.y, pos.z, 1]);
+// Returns one shared object, overwritten by the next call (no new objects per frame, so Safari has less garbage to collect).
+const F = { pos: new Cartesian3(), ex: new Cartesian3(), ey: new Cartesian3(), ez: new Cartesian3(), matrix: new Matrix4(),
   // World position of a point given in body coordinates.
-  const at = (b: V3) => new Cartesian3(pos.x + ex.x * b[0] + ey.x * b[1] + ez.x * b[2], pos.y + ex.y * b[0] + ey.y * b[1] + ez.y * b[2], pos.z + ex.z * b[0] + ey.z * b[1] + ez.z * b[2]);
-  return { pos, ex, ey, ez, matrix, at };
+  at(b: V3, result = new Cartesian3()) {
+    const { pos, ex, ey, ez } = F;
+    return Cartesian3.fromElements(pos.x + ex.x * b[0] + ey.x * b[1] + ez.x * b[2], pos.y + ex.y * b[0] + ey.y * b[1] + ez.y * b[2],
+      pos.z + ex.z * b[0] + ey.z * b[1] + ez.z * b[2], result);
+  } };
+export type BodyFrame = typeof F;
+const MA: number[] = new Array(16).fill(0);
+export function bodyFrame(latRad: number, lonRad: number, hM: number, q: Q): BodyFrame {
+  const sl = Math.sin(latRad), cl = Math.cos(latRad), so = Math.sin(lonRad), co = Math.cos(lonRad);
+  const [w, x, y, z] = q;
+  // Columns of the body-to-NED rotation matrix are the body x, y, z axes in NED (same rotation as qRotate).
+  const axis = (n: number, e: number, d: number, r: Cesium.Cartesian3) => Cartesian3.fromElements(
+    -so * e - sl * co * n - cl * co * d, co * e - sl * so * n - cl * so * d, cl * n - sl * d, r);
+  axis(1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y), F.ex);
+  axis(2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x), F.ey);
+  axis(2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y), F.ez);
+  Cartesian3.fromRadians(lonRad, latRad, hM, undefined, F.pos);
+  const { ex, ey, ez, pos } = F, m = MA; // column-major, like Matrix4.fromArray
+  m[0] = ex.x; m[1] = ex.y; m[2] = ex.z; m[3] = 0; m[4] = ey.x; m[5] = ey.y; m[6] = ey.z; m[7] = 0;
+  m[8] = ez.x; m[9] = ez.y; m[10] = ez.z; m[11] = 0; m[12] = pos.x; m[13] = pos.y; m[14] = pos.z; m[15] = 1;
+  Matrix4.fromArray(m, 0, F.matrix);
+  return F;
 }

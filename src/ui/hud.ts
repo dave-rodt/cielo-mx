@@ -14,8 +14,13 @@ export class Hud {
   private ctx = this.cv.getContext('2d')!;
   show(on: boolean) { this.el.style.display = on ? 'block' : 'none'; }
 
+  private lastText = 0;
   update(m: FlightModel, o: { camera: string; paused: boolean; autoTrim: boolean; turb: TurbResult }) {
-    const e = eulerFromQ(m.q), v = m.out;
+    const e = eulerFromQ(m.q), v = m.out, now = performance.now();
+    this.drawAdi(e.theta, e.phi); // the horizon moves every frame
+    // Text 10 times a second: writing page text makes the browser redo the page layout, and numbers changing faster cannot be read.
+    if (now - this.lastText < 100) return;
+    this.lastText = now;
     const hdg = ((e.psi * DEG) % 360 + 360) % 360;
     const alt = (m.h + m.mslOffset) * FT;
     this.txt.textContent =
@@ -37,7 +42,6 @@ export class Hud {
       if (m.tailStrike) w.push('TAIL STRIKE');
     }
     this.warn.textContent = w.join('   ');
-    this.drawAdi(e.theta, e.phi);
   }
 
   // Artificial horizon. Sky blue above, brown below, 5 degree pitch ticks.

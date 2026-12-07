@@ -137,7 +137,7 @@ function start() {
   $('spawnGround').onclick = () => go('ground');
   $('spawnAir').onclick = () => go('final');
 
-  startStats($('stats'), () => {
+  startStats($('stats'), viewer.scene, () => {
     const cam = viewer.camera, c = Cesium.Cartographic.fromCartesian(cam.position);
     const g = viewer.scene.globe.getHeight(c);
     const agl = g === undefined ? 'n/a' : (c.height - g).toFixed(0);

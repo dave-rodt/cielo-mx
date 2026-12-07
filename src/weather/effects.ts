@@ -28,10 +28,20 @@ export class WeatherFx {
     // Fog is drawn by a material on the globe: it shades only the ground, so the aircraft and clouds stay sharp.
     // The material is blended over the imagery with alpha = fog amount (see setFog).
     this.fogMat = new Cesium.Material({ fabric: { type: 'CieloFog', uniforms: { invVis: 0, fogColor: new Cesium.Cartesian3(0.8, 0.82, 0.85) },
+      // Cesium lights the globe after this material, and with terrain normals that shades slopes. Fog does not get darker on a
+      // slope facing away from the sun, so divide out the same light factor Cesium applies (GlobeFS.glsl, ENABLE_VERTEX_LIGHTING,
+      // with Globe defaults lambertDiffuseMultiplier 0.9 and vertexShadowDarkness 0.3).
+      // The surface normal is read from column 2 of tangentToEyeMatrix. The shader text must not name the normal field directly:
+      // Cesium scans material text for it (Globe.js makeShadersDirty) and then drops the material when terrain has no normals,
+      // and throws while terrain is still loading.
       source: `czm_material czm_getMaterial(czm_materialInput materialInput) {
         czm_material m = czm_getDefaultMaterial(materialInput);
         float s = length(materialInput.positionToEyeEC) * invVis;
-        m.diffuse = fogColor; m.alpha = clamp(1.0 - exp(-3.912 * s * s), 0.0, 1.0); return m; }` } });
+        m.diffuse = fogColor;
+        #ifdef ENABLE_VERTEX_LIGHTING
+        m.diffuse /= max(0.05, clamp(czm_getLambertDiffuse(czm_lightDirectionEC, materialInput.tangentToEyeMatrix[2]) * 0.9 + 0.3, 0.0, 1.0));
+        #endif
+        m.alpha = clamp(1.0 - exp(-3.912 * s * s), 0.0, 1.0); return m; }` } });
     viewer.scene.globe.material = this.fogMat;
     viewer.scene.globe.enableLighting = true; // real sun position lights the globe, night side is dark
   }

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { isa, densityAltitude } from '../src/flight/atmosphere';
 import { FlightModel, aero, type ControlInput } from '../src/flight/model';
 import { CJ3 } from '../src/flight/aircraft';
-import { eulerFromQ, qFromEuler } from '../src/flight/math';
+import { eulerFromQ, qFromEuler, qNlerp, type Q } from '../src/flight/math';
 
 const G = 9.80665;
 describe('atmosphere', () => {
@@ -21,6 +21,12 @@ describe('quaternion', () => {
   it('euler round trip', () => {
     const e = eulerFromQ(qFromEuler(1.0, 0.2, -0.4));
     expect([e.psi, e.theta, e.phi].map(v => +v.toFixed(6))).toEqual([1, 0.2, -0.4]);
+  });
+  it('blend goes halfway, also when one quaternion has the opposite sign', () => {
+    const a = qFromEuler(0, 0, 0), b = qFromEuler(0.4, 0, 0), nb = b.map(v => -v) as Q;
+    expect(eulerFromQ(qNlerp(a, b, 0.5)).psi).toBeCloseTo(0.2, 6);
+    expect(eulerFromQ(qNlerp(a, nb, 0.5)).psi).toBeCloseTo(0.2, 6);
+    expect(eulerFromQ(qNlerp(a, b, 1)).psi).toBeCloseTo(0.4, 9);
   });
 });
 

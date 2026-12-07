@@ -25,3 +25,21 @@ describe('airport data', () => {
     for (const c of ['MMMX', 'MMTO']) expect(AIRPORTS.find(x => x.icao === c)!.elevM).toBeGreaterThan(2200);
   });
 });
+
+describe('bodyFrame', () => {
+  it('matches the rotation qRotate gives, at any attitude', async () => {
+    const { bodyFrame } = await import('../src/globe/aircraftView');
+    const { qFromEuler, qRotate } = await import('../src/flight/math');
+    const lat = 0.34, lon = -1.73, q = qFromEuler(2.1, 0.3, -0.7);
+    const f = bodyFrame(lat, lon, 2300, q);
+    const sl = Math.sin(lat), cl = Math.cos(lat), so = Math.sin(lon), co = Math.cos(lon);
+    const ecef = (n: number, e: number, d: number) => [-so * e - sl * co * n - cl * co * d, co * e - sl * so * n - cl * so * d, cl * n - sl * d];
+    const axes = [f.ex, f.ey, f.ez];
+    [[1, 0, 0], [0, 1, 0], [0, 0, 1]].forEach((b, i) => {
+      const ref = ecef(...(qRotate(q, b as [number, number, number])));
+      expect(axes[i].x).toBeCloseTo(ref[0], 12); expect(axes[i].y).toBeCloseTo(ref[1], 12); expect(axes[i].z).toBeCloseTo(ref[2], 12);
+    });
+    expect(f.matrix[12]).toBeCloseTo(f.pos.x, 6); // translation column
+    expect(f.matrix[1]).toBeCloseTo(f.ex.y, 12);  // column-major: element 1 is the x axis' y
+  });
+});

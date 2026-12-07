@@ -2,7 +2,7 @@ import * as Cesium from 'cesium';
 import { FlightModel } from './flight/model';
 import { CJ3 } from './flight/aircraft';
 import { isa } from './flight/atmosphere';
-import { clamp } from './flight/math';
+import { clamp, qNlerp, type Q } from './flight/math';
 import { windAt } from './weather/wind';
 import { AircraftView, bodyFrame } from './globe/aircraftView';
 import type { SpawnPose } from './globe/globe';
@@ -12,6 +12,12 @@ import type { Weather, Conditions } from './weather/weather';
 import { Gusts, estimateTurbulence, type TurbResult } from './weather/turbulence';
 
 const STEP = 1 / 60, KT = 1 / 1.94384;
+// Chase camera lag: its attitude eases toward the aircraft's with this time constant (s), so bumps and quick rolls show on the
+// aircraft first and the horizon follows smoothly. Taste value; 0 = rigid camera.
+const CHASE_LAG_S = 0.3;
+// Scratch vectors for the camera math (no new objects per frame).
+const V = () => new Cesium.Cartesian3();
+const sDir = V(), sUp = V(), sRight = V(), sTmp = V(), sTmp2 = V(), sDst = V(), sOutDir = V(), sOutUp = V();
 type Cam = 'chase' | 'cockpit' | 'orbit';
 const CAMS: Cam[] = ['chase', 'cockpit', 'orbit'];
 
@@ -25,6 +31,11 @@ export class Sim {
   private view: AircraftView | null = null;
   private last = performance.now(); private acc = 0; private groundH = NaN;
   private pos = new Cesium.Cartesian3(); private carto = new Cesium.Cartographic();
+  // State before the last physics step. Each frame draws a blend of it and the current state (physics runs at a fixed 60 Hz,
+  // frames do not), so motion stays even when a frame gets 0 or 2 physics steps.
+  private prev = { lat: 0, lon: 0, h: 0, q: [1, 0, 0, 0] as Q };
+  private camQ: Q | null = null; // chase camera attitude (lags the aircraft's), null = snap on the next frame
+  private frameDt = 0;
   private orbit: Cesium.Entity | null = null;
 
   private gusts = new Gusts();
@@ -64,6 +75,7 @@ export class Sim {
     this.controls.state.elev = this.controls.state.ail = this.controls.state.rud = 0;
     this.view ??= new AircraftView(this.viewer.scene);
     this.running = true; this.paused = false; this.acc = 0; this.last = performance.now();
+    this.savePrev(); this.camQ = null;
     this.hud.show(true);
     this.setCam(this.cam);
   }
@@ -76,7 +88,7 @@ export class Sim {
   }
 
   setCam(c: Cam) {
-    this.cam = c;
+    this.cam = c; this.camQ = null;
     this.viewer.scene.screenSpaceCameraController.enableInputs = c === 'orbit';
     if (c === 'orbit') {
       this.orbit ??= this.viewer.entities.add({
@@ -93,7 +105,7 @@ export class Sim {
 
   private tick() {
     const now = performance.now(), dt = Math.min(0.1, (now - this.last) / 1000);
-    this.last = now;
+    this.last = now; this.frameDt = dt;
     if (!this.running) return;
     const inp = this.controls.update(dt);
     this.cond = this.weather.conditions; // once per frame
@@ -107,8 +119,11 @@ export class Sim {
     this.render();
   }
 
+  private savePrev() { const m = this.model, p = this.prev; p.lat = m.lat; p.lon = m.lon; p.h = m.h; p.q = m.q; }
+
   private step(inp: ReturnType<Controls['update']>) {
     const m = this.model, c = this.carto;
+    this.savePrev();
     c.longitude = m.lon; c.latitude = m.lat;
     const g = this.viewer.scene.globe.getHeight(c);
     // Terrain tiles change detail as the camera moves. Limit how fast the ground height may change so it never pops.
@@ -142,33 +157,43 @@ export class Sim {
     });
   }
 
-  // Camera shake from turbulence: small random rotation of the view (and a hint of position). Calm air = none.
+  // Camera shake from turbulence: small random rotation of the view. Calm air = none. Writes into scratch vectors.
   private shakeView(dir: Cesium.Cartesian3, up: Cesium.Cartesian3, gain: number) {
-    const amp = clamp(this.turb.edr / 0.5, 0, 1.2) * (this.model.onGround ? 0.2 : 1) * gain;
+    const C = Cesium.Cartesian3, amp = clamp(this.turb.edr / 0.5, 0, 1.2) * (this.model.onGround ? 0.2 : 1) * gain;
     if (amp < 0.01) return { dir, up };
     const s = this.shakeGen.step(1 / 60, 1), A = 0.006 * amp; // up to about 0.35 degrees at severe
-    const right = Cesium.Cartesian3.cross(dir, up, new Cesium.Cartesian3());
-    const d = Cesium.Cartesian3.normalize(Cesium.Cartesian3.add(dir, Cesium.Cartesian3.add(Cesium.Cartesian3.multiplyByScalar(right, s[0] * A, new Cesium.Cartesian3()), Cesium.Cartesian3.multiplyByScalar(up, s[1] * A, new Cesium.Cartesian3()), new Cesium.Cartesian3()), new Cesium.Cartesian3()), new Cesium.Cartesian3());
-    const u = Cesium.Cartesian3.normalize(Cesium.Cartesian3.add(up, Cesium.Cartesian3.multiplyByScalar(right, s[2] * A * 2, new Cesium.Cartesian3()), new Cesium.Cartesian3()), new Cesium.Cartesian3());
-    const fix = Cesium.Cartesian3.subtract(u, Cesium.Cartesian3.multiplyByScalar(d, Cesium.Cartesian3.dot(u, d), new Cesium.Cartesian3()), new Cesium.Cartesian3());
-    return { dir: d, up: Cesium.Cartesian3.normalize(fix, new Cesium.Cartesian3()) };
+    const right = C.cross(dir, up, sRight);
+    C.add(C.multiplyByScalar(right, s[0] * A, sTmp), C.multiplyByScalar(up, s[1] * A, sTmp2), sTmp);
+    const d = C.normalize(C.add(dir, sTmp, sOutDir), sOutDir);
+    const u = C.normalize(C.add(up, C.multiplyByScalar(right, s[2] * A * 2, sTmp), sTmp), sTmp);
+    C.subtract(u, C.multiplyByScalar(d, C.dot(u, d), sTmp2), sOutUp);
+    return { dir: d, up: C.normalize(sOutUp, sOutUp) };
   }
 
   private render() {
-    const m = this.model, f = bodyFrame(m.lat, m.lon, m.h, m.q);
-    this.pos = f.pos;
+    const m = this.model, p = this.prev, a = this.paused ? 1 : clamp(this.acc / STEP, 0, 1);
+    const lat = p.lat + (m.lat - p.lat) * a, lon = p.lon + (m.lon - p.lon) * a, h = p.h + (m.h - p.h) * a, q = qNlerp(p.q, m.q, a);
+    let f = bodyFrame(lat, lon, h, q);
+    Cesium.Cartesian3.clone(f.pos, this.pos);
     this.view?.update(f.matrix, m.gearDown, this.cam !== 'cockpit');
-    const up = new Cesium.Cartesian3(-f.ez.x, -f.ez.y, -f.ez.z);
+    const C = Cesium.Cartesian3;
     if (this.camOverride) { /* the camera belongs to someone else */ }
     else if (this.cam === 'chase') {
+      // The camera's attitude lags the aircraft's (CHASE_LAG_S). The camera sits at a fixed offset in that lagging frame,
+      // so the aircraft stays put on screen while the horizon catches up.
+      this.camQ = this.camQ ? qNlerp(this.camQ, q, 1 - Math.exp(-this.frameDt / CHASE_LAG_S)) : q;
+      f = bodyFrame(lat, lon, h, this.camQ);
       // Camera 30 m behind and 8 m above, tilted down 5 degrees so the aircraft sits in the lower middle of the screen.
       const t = 0.09, c = Math.cos(t), s = Math.sin(t);
-      const dir = new Cesium.Cartesian3(f.ex.x * c + f.ez.x * s, f.ex.y * c + f.ez.y * s, f.ex.z * c + f.ez.z * s);
-      const upT = new Cesium.Cartesian3(up.x * c + f.ex.x * s, up.y * c + f.ex.y * s, up.z * c + f.ex.z * s);
-      const sh = this.shakeView(dir, upT, 1);
-      this.viewer.camera.setView({ destination: f.at([-30, 0, -8]), orientation: { direction: sh.dir, up: sh.up } });
+      const dir = C.fromElements(f.ex.x * c + f.ez.x * s, f.ex.y * c + f.ez.y * s, f.ex.z * c + f.ez.z * s, sDir);
+      const up = C.fromElements(-f.ez.x * c + f.ex.x * s, -f.ez.y * c + f.ex.y * s, -f.ez.z * c + f.ex.z * s, sUp);
+      const sh = this.shakeView(dir, up, 1);
+      this.viewer.camera.setView({ destination: f.at([-30, 0, -8], sDst), orientation: { direction: sh.dir, up: sh.up } });
     }
-    else if (this.cam === 'cockpit') { const sh = this.shakeView(f.ex, up, 1.6); this.viewer.camera.setView({ destination: f.at([3.4, -0.45, -0.9]), orientation: { direction: sh.dir, up: sh.up } }); }
+    else if (this.cam === 'cockpit') {
+      const up = C.negate(f.ez, sUp), sh = this.shakeView(C.clone(f.ex, sDir), up, 1.6);
+      this.viewer.camera.setView({ destination: f.at([3.4, -0.45, -0.9], sDst), orientation: { direction: sh.dir, up: sh.up } });
+    }
     this.hud.update(m, { camera: this.cam, paused: this.paused, autoTrim: m.autoTrim, turb: this.turb });
   }
 }

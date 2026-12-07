@@ -47,3 +47,10 @@ export function eulerFromQ(q: Q): { psi: number; theta: number; phi: number } {
     psi: Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)),
   };
 }
+
+// Blend from a to b (t = 0..1) along the shorter way round, then renormalize. Close to slerp for the small angles used here
+// (one physics step, or a camera easing toward the aircraft).
+export function qNlerp(a: Q, b: Q, t: number): Q {
+  const s = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0 ? -t : t, u = 1 - t;
+  return qNormalize([a[0] * u + b[0] * s, a[1] * u + b[1] * s, a[2] * u + b[2] * s, a[3] * u + b[3] * s]);
+}
