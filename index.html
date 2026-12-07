@@ -13,6 +13,10 @@
     #panel select, #panel button { width: 100%; font-size: 16px; padding: 8px; border-radius: 6px; border: 0; margin-top: 2px; }
     #panel button { background: #2b7de9; color: #fff; }
     #panel button.alt { background: #3a4656; }
+    #manual, #hour, #hourLbl { display: none; }
+    #panel .row { display: flex; gap: 4px; } #panel .row > * { flex: 1; min-width: 0; margin: 0; }
+    #panel input[type=number] { font-size: 14px; padding: 6px; border-radius: 6px; border: 0; width: 100%; box-sizing: border-box; }
+    #hourLbl { font-size: 12px; }
     #wx { margin-top: 8px; font: 11px/1.3 ui-monospace, monospace; white-space: pre-wrap; opacity: .9; color: #b8e0ff; max-width: 230px; }
     #stats { margin-top: 8px; font: 12px ui-monospace, monospace; white-space: pre; opacity: .9; }
 
@@ -51,6 +55,19 @@
     <button id="spawnAir" class="alt">Spawn on 5 NM final</button>
     <div id="status" style="min-height:16px;margin-top:6px;font-size:12px;color:#ffd166"></div>
     <label>Quality</label><select id="preset"></select>
+    <label>Weather</label>
+    <select id="wxMode"><option value="live">Live (real)</option><option value="frozen">Frozen (last data)</option><option value="manual">Manual</option></select>
+    <div id="manual">
+      <label>Wind from (deg) / speed (kt) / gust (kt)</label>
+      <div class="row"><input id="mDir" type="number" min="0" max="360" value="270"><input id="mKt" type="number" min="0" max="80" value="10"><input id="mGust" type="number" min="0" max="100" value="0"></div>
+      <label>Visibility (km) / clouds / base (ft above ground)</label>
+      <div class="row"><input id="mVis" type="number" min="0.3" max="60" step="0.5" value="16"><select id="mCover"><option>NONE</option><option>FEW</option><option>SCT</option><option>BKN</option><option>OVC</option></select><input id="mBase" type="number" min="300" max="30000" step="100" value="4000"></div>
+      <label>Turbulence</label>
+      <select id="mTurb"><option value="-1">Estimated from weather</option><option value="0">None</option><option value="1">Light</option><option value="2">Moderate</option><option value="3">Severe</option></select>
+    </div>
+    <label>Time of day</label>
+    <select id="timeMode"><option value="real">Real time</option><option value="custom">Custom (local hour)</option></select>
+    <input id="hour" type="range" min="0" max="23.5" step="0.5" value="12"><span id="hourLbl"></span>
     <div id="stats"></div>
     <div id="wx"></div>
   </div>

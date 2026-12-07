@@ -28,3 +28,15 @@ In Cesium ion, restrict the token to your site URL.
 2. Keys: arrows = pitch and roll (up arrow pushes the nose down, down arrow pulls up). A/D = rudder. W/S = throttle. B or Space = brakes (hold). G = gear. F/V = flaps down/up. C = camera. P = pause. R = restart. T = auto-trim and bank assist on/off.
 3. Takeoff: flaps 15 (press F once, the runway spawn already sets 15), hold W until full throttle, at about 105-120 knots hold the down arrow to rotate, then press G to raise the gear.
 4. Touch: use the throttle slider and the round stick. "Tilt" turns on tilt-to-steer (UNTESTED, needs an iPad).
+
+## Weather (Phase 3)
+Dev: nothing to set up. The dev server forwards `/wx/awc/*` to aviationweather.gov, and Open-Meteo works directly.
+Menu: Weather = Live (real METAR plus winds aloft), Frozen (keep the last data), Manual (set wind, gusts, visibility, clouds, turbulence). Time of day = real or a custom local hour.
+Turbulence is always labeled "estimated". It is built from gusts, wind shear, convection, terrain and nearby pilot reports.
+
+### Deploy the weather proxy (one time, needed for METAR on the deployed site)
+1. Make a free account at https://dash.cloudflare.com (email and password).
+2. In Terminal in this folder: `npx wrangler login`. A browser window opens. Click Allow.
+3. `npm run worker:deploy`. It prints a URL like `https://cielo-mx-wx.YOURNAME.workers.dev`.
+4. In the GitHub repo: Settings > Secrets and variables > Actions > Variables > New variable. Name `VITE_WX_API`, value = that URL without a trailing slash.
+5. Push any change (or re-run the workflow) to redeploy the site.

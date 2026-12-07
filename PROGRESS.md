@@ -1,9 +1,33 @@
 # Progress
 
-## Current phase: 2 built, waiting for the user's Mac test (MMMX to MMTO flight)
+## Current phase: 3 built (data, wind, fog, clouds, sun, turbulence, modes). Waiting for the user's Mac test and the Cloudflare Worker deploy.
 
 Testing decision: Mac only in Phases 2-5. One 10-minute iPad check after Phase 4. Full iPad and HD 530 PC tests before Phase 7 is signed off. Tilt-to-steer stays untested until an iPad check.
 Control decision: iPad uses tilt-to-steer. Bluetooth controller later.
+Sounds: synthesized in code (Web Audio), in Phase 5. FlightGear sounds not used (mixed licenses).
+
+## Phase 3 (live weather and turbulence)
+Verified 2026-12-07:
+- aviationweather.gov sends no CORS headers; its docs say cross-origin is not permitted. Limit 100/min. So a proxy is needed (Cloudflare Worker in /worker, Vite proxy in dev).
+- Open-Meteo allows browser calls. Free tier is non-commercial only, CC BY 4.0 attribution shown in the panel.
+- Bulk METAR box queries miss some airports (MMTO, MMSD, MMTJ, MMSM). Querying by airport code works, so the app asks for the 4 nearest airports from its own list.
+- PIREPs over Mexico are very rare (3 in 12 hours south of 28N), so they rarely affect turbulence.
+
+Built:
+- Data: METAR/TAF/PIREP parsers (real fixtures), Open-Meteo client, wind profile (METAR surface + pressure levels, underground levels skipped), nearest-station logic, 10-minute refresh, refresh after moving 40 km or spawning, localStorage cache for offline start.
+- Wind and gusts push the aircraft (headwind shortens the takeoff roll, test). Temperature offset from the METAR sets air density.
+- Visibility sets fog (Koschmieder, density = 1.98 / visibility). METAR cloud layers drawn as Cesium cloud sprites, capped per preset. Real sun lights the globe.
+- Turbulence estimate: gusts, wind shear between levels, convection (CB in the METAR or CAPE), mountain wave (wind speed x terrain relief within 10 km), pilot reports. Shown in the HUD as "estimated" with its top causes. Felt as aircraft motion (gust noise) and camera shake. Categories: 0.1 / 0.3 / 0.5 EDR.
+- Modes: Live, Frozen, Manual (wind, gust, visibility, clouds, turbulence). Time: real or custom local hour.
+- Self-checks: 37 tests (parsers on real data, wind, gusts, turbulence sources, flight in turbulence).
+
+Not done or limited (honest):
+- Sound and gamepad rumble for turbulence: sound in Phase 5, rumble in Phase 7.
+- Mountain wave ignores ridge direction. Shear uses only pressure-level winds (layers 1-3 km thick), so thin shear layers are missed.
+- Between stations, clouds and visibility come from the nearest station only (up to 150 km). Open-Meteo cloud cover is not drawn.
+- Cloud sprites cost GPU time: not measured on the iPad yet.
+- The Cloudflare Worker is written and type-checked but not deployed (needs the user's account). Until then the deployed site has no METAR, only Open-Meteo.
+- The headless test uses a dummy Cesium token, so terrain and imagery were not seen with the weather.
 
 ## Phase 2 (jet, flight model, HUD, controls)
 Built:

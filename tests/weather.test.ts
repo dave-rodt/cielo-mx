@@ -68,3 +68,34 @@ describe('gusts', () => {
   });
   it('are zero when sigma is zero', () => { const g = new Gusts(mulberry32(2)); expect(g.step(0.1, 0)).toEqual([0, 0, 0]); });
 });
+
+import { estimateTurbulence, shearAt, levelOf, type TurbInputs } from '../src/weather/turbulence';
+describe('turbulence estimate', () => {
+  const calm: TurbInputs = { aglM: 3000, altMsl: 6000, surfaceWindMs: 3, gustMs: 3, profile: [{ hMsl: 2000, u: 3, v: 0 }, { hMsl: 5000, u: 6, v: 0 }, { hMsl: 8000, u: 9, v: 0 }], capeJkg: 0, cloudPct: 0, cb: false, reliefM: 100, windAtAltMs: 7, pirep: null, override: null };
+  it('calm air is none', () => { expect(estimateTurbulence(calm).level).toBe('none'); });
+  it('strong gusts on short final are at least light, and fade with height', () => {
+    const low = estimateTurbulence({ ...calm, aglM: 60, altMsl: 2300, surfaceWindMs: 8, gustMs: 17 });
+    const high = estimateTurbulence({ ...calm, aglM: 2000, altMsl: 4000, surfaceWindMs: 8, gustMs: 17 });
+    expect(['light', 'moderate', 'severe']).toContain(low.level);
+    expect(high.edr).toBeLessThan(low.edr);
+  });
+  it('a reported storm cloud gives at least moderate below 12 km, none above', () => {
+    expect(['moderate', 'severe']).toContain(estimateTurbulence({ ...calm, cb: true }).level);
+    expect(estimateTurbulence({ ...calm, cb: true, altMsl: 13000 }).level).toBe('none');
+  });
+  it('strong shear between levels is flagged', () => {
+    const shear = [{ hMsl: 2000, u: 0, v: 0 }, { hMsl: 4000, u: 0, v: 0 }, { hMsl: 5000, u: 40, v: 0 }, { hMsl: 8000, u: 40, v: 0 }];
+    expect(shearAt(shear, 4500)).toBeCloseTo(0.04, 3);
+    expect(estimateTurbulence({ ...calm, profile: shear, altMsl: 4500 }).parts[0].name).toBe('wind shear');
+  });
+  it('mountain wave needs both strong wind and rough terrain', () => {
+    const wave = estimateTurbulence({ ...calm, aglM: 800, windAtAltMs: 25, reliefM: 1500 });
+    expect(wave.parts.find(p => p.name === 'mountain wave')!.edr).toBeGreaterThan(0.1);
+    expect(estimateTurbulence({ ...calm, windAtAltMs: 25, reliefM: 100 }).level).toBe('none');
+    expect(estimateTurbulence({ ...calm, windAtAltMs: 3, reliefM: 1500 }).level).toBe('none');
+  });
+  it('manual override wins, and category bounds are 0.1 / 0.3 / 0.5', () => {
+    expect(estimateTurbulence({ ...calm, override: 3 }).level).toBe('severe');
+    expect([0.05, 0.1, 0.3, 0.5].map(levelOf)).toEqual(['none', 'light', 'moderate', 'severe']);
+  });
+});

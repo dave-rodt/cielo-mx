@@ -1,7 +1,7 @@
 import { AIRPORTS } from '../data/airports';
 import { distanceKm } from '../globe/geo';
 import { isa } from '../flight/atmosphere';
-import { fetchMetars, fetchMetarsBox, fetchTaf, WX_BASE, type CloudLayer, type Metar } from './awc';
+import { fetchMetars, fetchMetarsBox, fetchPireps, fetchTaf, WX_BASE, type CloudLayer, type Metar, type Pirep } from './awc';
 import { fetchOm, type OmData } from './openmeteo';
 import { buildProfile, windAt, type WindProfile } from './wind';
 import type { V3 } from '../flight/math';
@@ -13,17 +13,19 @@ export const DEFAULT_MANUAL: Manual = { windDir: 270, windKt: 10, gustKt: 0, vis
 // What the rest of the app reads. All numbers in SI.
 export interface Conditions {
   profile: WindProfile; gustMs: number; visM: number; clouds: CloudLayer[]; groundElevM: number;
-  dT: number; capeJkg: number; turbOverride: number | null; label: string; estimated: string[];
+  dT: number; capeJkg: number; cloudPct: number; cb: boolean; surfaceWindMs: number; turbOverride: number | null; label: string; estimated: string[];
 }
 
 const REFRESH_MS = 10 * 60_000, MOVE_KM = 40, MAX_STATION_KM = 150, RETRY_MS = 30_000, KT = 0.514444;
+const COVER_PCT: Record<string, number> = { FEW: 20, SCT: 45, BKN: 75, OVC: 100, VV: 100 };
 const CACHE_KEY = 'cielo-wx-v1';
 
 export class Weather {
   mode: WxMode = 'live';
   manual: Manual = { ...DEFAULT_MANUAL };
+  pireps: Pirep[] = [];
   metar?: Metar; taf = ''; om?: OmData; stationKm = NaN; status = ''; fetchedAt = 0;
-  private busy = false; private lastTry = 0; private lastPos: [number, number] | null = null;
+  private force = false; private busy = false; private lastTry = 0; private lastPos: [number, number] | null = null;
   onChange: () => void = () => {};
 
   constructor() {
@@ -33,9 +35,14 @@ export class Weather {
     } catch { /* ignore a broken cache */ }
   }
 
+  // Allow an immediate refresh (after a spawn the position jumps).
+  forceRefresh() { this.force = true; }
+
   // Call about once a second with the aircraft (or camera) position in degrees.
   tick(lat: number, lon: number, now = Date.now()) {
-    if (this.mode !== 'live' || this.busy || now - this.lastTry < RETRY_MS) return;
+    if (this.mode !== 'live' || this.busy) return;
+    if (this.force) { this.force = false; void this.refresh(lat, lon); return; } // runs as soon as any refresh in progress has finished
+    if (now - this.lastTry < RETRY_MS) return;
     const stale = now - this.fetchedAt > REFRESH_MS, moved = !this.lastPos || distanceKm(lat, lon, this.lastPos[0], this.lastPos[1]) > MOVE_KM;
     if (stale || moved) void this.refresh(lat, lon);
   }
@@ -57,6 +64,7 @@ export class Weather {
         this.metar = best.m; this.stationKm = best.d;
         try { this.taf = await fetchTaf(best.m.icao); } catch { this.taf = ''; }
       } else if (ms.length) { this.metar = undefined; notes.push(`no METAR station within ${MAX_STATION_KM} km`); }
+      if (WX_BASE) try { this.pireps = await fetchPireps(`${(lat - 3).toFixed(1)},${(lon - 3).toFixed(1)},${(lat + 3).toFixed(1)},${(lon + 3).toFixed(1)}`); } catch { this.pireps = []; }
       try { this.om = await fetchOm(lat, lon); } catch (e) { notes.push(`Open-Meteo: ${(e as Error).message}`); }
       if (this.metar || this.om) {
         this.fetchedAt = Date.now(); this.lastPos = [lat, lon];
@@ -72,7 +80,7 @@ export class Weather {
       const m = this.manual, sp = m.windKt * KT;
       const profile = buildProfile({ elevM: -500, speedMs: sp, dirDeg: m.windDir });
       const clouds: CloudLayer[] = m.cover === 'NONE' ? [] : [{ cover: m.cover, baseM: m.cloudBaseFt * 0.3048 }];
-      return { profile, gustMs: Math.max(sp, m.gustKt * KT), visM: m.visKm * 1000, clouds, groundElevM: 0, dT: 0, capeJkg: 0, turbOverride: m.turb < 0 ? null : m.turb, label: 'MANUAL', estimated: [] };
+      return { profile, gustMs: Math.max(sp, m.gustKt * KT), visM: m.visKm * 1000, clouds, groundElevM: 0, dT: 0, capeJkg: 0, cloudPct: m.cover === 'NONE' ? 0 : COVER_PCT[m.cover], cb: false, surfaceWindMs: sp, turbOverride: m.turb < 0 ? null : m.turb, label: 'MANUAL', estimated: [] };
     }
     const mt = this.metar, om = this.om;
     const elev = mt?.elevM ?? om?.elevM ?? 0;
@@ -83,13 +91,29 @@ export class Weather {
     let dT = 0;
     if (mt?.tempC != null) dT = mt.tempC + 273.15 - isa(mt.elevM).T; else if (om) dT = om.temp2mC + 273.15 - isa(om.elevM).T;
     return {
-      profile, gustMs: Math.max(speed, mt?.gustMs ?? om?.gust10Ms ?? speed), visM: mt?.visM ?? 16000, clouds: mt?.clouds ?? [], groundElevM: elev,
-      dT, capeJkg: om?.capeJkg ?? 0, turbOverride: null, label: this.mode.toUpperCase(), estimated: est,
+      profile, // An observed METAR wins over the model: no gust in the report means no gust. The model gust is used only without a METAR.
+      gustMs: Math.max(speed, mt ? (mt.gustMs ?? speed) : (om?.gust10Ms ?? speed)), visM: mt?.visM ?? 16000, clouds: mt?.clouds ?? [], groundElevM: elev,
+      dT, capeJkg: om?.capeJkg ?? 0, turbOverride: null, surfaceWindMs: speed,
+      cloudPct: mt ? Math.max(0, ...mt.clouds.map(c => COVER_PCT[c.cover])) : Math.max(om?.cloudLow ?? 0, om?.cloudMid ?? 0),
+      cb: !!mt && /(FEW|SCT|BKN|OVC)\d{3}(CB|TCU)/.test(mt.raw), label: this.mode.toUpperCase(), estimated: est,
     };
   }
 
   // Mean wind (NED, m/s) at an altitude above sea level.
   windAt(hMsl: number): V3 { return windAt(this.conditions.profile, hMsl); }
+
+  // The most relevant recent pilot report: within 150 km, 3 hours and 3,000 ft of the aircraft. Weight falls with distance and age.
+  pirepNear(lat: number, lon: number, altMsl: number, now = Date.now()): { rating: number; weight: number } | null {
+    let best: { rating: number; weight: number } | null = null;
+    for (const p of this.pireps) {
+      const d = distanceKm(lat, lon, p.lat, p.lon), age = (now - p.obsTime) / 3_600_000;
+      if (d > 150 || age > 3) continue;
+      if (p.fltLvl !== null && Math.abs(p.fltLvl * 100 * 0.3048 - altMsl) > 915) continue;
+      const w = (1 - d / 150) * (1 - age / 3);
+      if (!best || p.turbulence * w > best.rating * best.weight) best = { rating: p.turbulence, weight: w };
+    }
+    return best;
+  }
 
   ageMin(): number { return this.fetchedAt ? Math.round((Date.now() - this.fetchedAt) / 60000) : NaN; }
 

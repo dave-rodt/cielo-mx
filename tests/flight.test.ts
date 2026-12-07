@@ -119,3 +119,25 @@ describe('flight', () => {
   });
 });
 function clampN(v: number, lo: number, hi: number) { return Math.min(hi, Math.max(lo, v)); }
+
+import { Gusts, mulberry32 } from '../src/weather/turbulence';
+describe('turbulence in flight', () => {
+  const run = (sigma: number) => {
+    const m = new FlightModel(CJ3), g = new Gusts(mulberry32(7), 1.5);
+    m.place({ lat: 0, lon: 0, h: 6000, psi: 0, mslOffset: 0, onGround: false, tasMps: 180, gearDown: false, throttle: 0.7 });
+    let maxDev = 0;
+    for (let i = 0; i < 60 * 60; i++) {
+      m.step(1 / 60, { elev: 0, ail: 0, rud: 0, throttle: 0.7, brake: 0 }, { groundH: -9000, wind: g.step(1 / 60, sigma), dT: 0 });
+      if (i > 600) maxDev = Math.max(maxDev, Math.abs(m.out.nz - 1));
+    }
+    return { maxDev, crashed: m.crashed };
+  };
+  it('gusts shake the aircraft; calm air does not; the jet stays controllable', () => {
+    const calm = run(0), moderate = run(3), severe = run(7);
+    expect(calm.maxDev).toBeLessThan(0.05);
+    expect(moderate.maxDev).toBeGreaterThan(0.12);
+    expect(severe.maxDev).toBeGreaterThan(moderate.maxDev);
+    expect(severe.maxDev).toBeLessThan(3.5); // protected by the load-factor limit
+    expect(severe.crashed).toBeNull();
+  });
+});

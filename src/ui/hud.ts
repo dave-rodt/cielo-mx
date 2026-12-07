@@ -1,5 +1,6 @@
 import type { FlightModel } from '../flight/model';
 import { eulerFromQ } from '../flight/math';
+import type { TurbResult } from '../weather/turbulence';
 
 // Wind from direction and speed, from the north/east components of the air mass velocity (m/s).
 const windFrom = (n: number, e: number) => { const sp = Math.hypot(n, e) * 1.94384; return sp < 0.5 ? 'CALM' : `${String(Math.round(((Math.atan2(-e, -n) * 180 / Math.PI) + 360) % 360) || 360).padStart(3, '0')}/${sp.toFixed(0)}kt`; };
@@ -13,7 +14,7 @@ export class Hud {
   private ctx = this.cv.getContext('2d')!;
   show(on: boolean) { this.el.style.display = on ? 'block' : 'none'; }
 
-  update(m: FlightModel, o: { camera: string; paused: boolean; autoTrim: boolean }) {
+  update(m: FlightModel, o: { camera: string; paused: boolean; autoTrim: boolean; turb: TurbResult }) {
     const e = eulerFromQ(m.q), v = m.out;
     const hdg = ((e.psi * DEG) % 360 + 360) % 360;
     const alt = (m.h + m.mslOffset) * FT;
@@ -24,6 +25,7 @@ export class Hud {
       `HDG ${hdg.toFixed(0)}° true   GS ${(v.groundSpeed * KT).toFixed(0)} kt\n` +
       `AoA ${(v.alpha * DEG).toFixed(1)}°   G ${v.nz.toFixed(1)}   WIND ${windFrom(v.windN, v.windE)}\n` +
       `THR ${(m.throttle * 100).toFixed(0)}%   FLAPS ${m.cfg.flaps[m.flapIdx].label}   GEAR ${m.gearDown ? 'DOWN' : 'UP'}\n` +
+      `TURB ${o.turb.level.toUpperCase()} (estimated)${o.turb.parts.length ? ': ' + o.turb.parts.slice(0, 2).map(p => p.name).join(', ') : ''}\n` +
       `TRIM/ASSIST ${o.autoTrim ? 'ON' : 'OFF'}   CAM ${o.camera.toUpperCase()}`;
     const w: string[] = [];
     if (m.crashed) w.push(`CRASHED: ${m.crashed}. Press R to restart`);

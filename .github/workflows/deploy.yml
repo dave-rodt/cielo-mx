@@ -18,6 +18,8 @@ jobs:
           BASE: /cielo-mx/
           # Repo variable (not secret): the ion token is public in the browser anyway. Restrict it by URL in ion.
           VITE_CESIUM_TOKEN: ${{ vars.VITE_CESIUM_TOKEN }}
+          # URL of the Cloudflare Worker that proxies aviationweather.gov (see README). Empty = no METAR, Open-Meteo still works.
+          VITE_WX_API: ${{ vars.VITE_WX_API }}
       - uses: actions/upload-pages-artifact@v3
         with: { path: dist }
   deploy:

@@ -57,6 +57,23 @@ function start() {
 
   const fx = new WeatherFx(viewer);
   let fxOffset = 0; // sea-level offset used before the first spawn (updated by every spawn)
+  // Weather mode and time of day.
+  const wxMode = $<HTMLSelectElement>('wxMode'), timeMode = $<HTMLSelectElement>('timeMode'), hour = $<HTMLInputElement>('hour');
+  const readManual = () => {
+    const v = (id: string) => $<HTMLInputElement>(id).value;
+    weather.manual = { windDir: +v('mDir') || 0, windKt: +v('mKt') || 0, gustKt: +v('mGust') || 0, visKm: Math.max(0.3, +v('mVis') || 16),
+      cover: v('mCover') as 'NONE', cloudBaseFt: +v('mBase') || 4000, turb: +v('mTurb') as -1 };
+  };
+  ['mDir', 'mKt', 'mGust', 'mVis', 'mCover', 'mBase', 'mTurb'].forEach(id => $(id).addEventListener('input', readManual));
+  wxMode.onchange = () => { weather.mode = wxMode.value as Weather['mode']; $('manual').style.display = wxMode.value === 'manual' ? 'block' : 'none'; readManual(); wxMode.blur(); };
+  timeMode.onchange = () => { const c = timeMode.value === 'custom'; hour.style.display = $('hourLbl').style.display = c ? 'block' : 'none'; timeMode.blur(); };
+  // Local mean solar time at the aircraft's longitude, today's UTC date.
+  const clockFor = (lon: number) => {
+    if (timeMode.value === 'real') return new Date();
+    const h = +hour.value, d = new Date(), utcH = h - lon / 15;
+    $('hourLbl').textContent = ` ${String(Math.floor(h)).padStart(2, '0')}:${h % 1 ? '30' : '00'} local`;
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) + utcH * 3_600_000);
+  };
   const showWx = () => { $('wx').textContent = weather.describe(); };
   weather.onChange = showWx; showWx();
   setInterval(() => {
@@ -67,7 +84,7 @@ function start() {
     weather.tick(lat, lon); showWx();
     const cond = weather.conditions;
     fx.setFog(cond.visM);
-    fx.setSun(new Date());
+    fx.setSun(clockFor(lon));
     fx.updateClouds(cond, lat, lon, sim.running ? sim.model.mslOffset : fxOffset, presetSel.value as PresetName);
   }, 1000);
 
@@ -82,7 +99,7 @@ function start() {
       const [ri, ei] = rwySel.value.split(':').map(Number);
       const r = cur().runways[ri];
       const pose = await spawn(viewer, cur(), r, r.ends[ei], kind, msg => { $('status').textContent = msg; });
-      sim.start(pose); fxOffset = sim.model.mslOffset;
+      sim.start(pose); fxOffset = sim.model.mslOffset; weather.forceRefresh();
     } finally { spawning = false; }
   };
   sim.onRestart = () => go(lastKind);
