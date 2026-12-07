@@ -91,6 +91,7 @@ async function groundHeight(viewer: Cesium.Viewer, lat: number, lon: number, fal
 }
 
 export type SpawnKind = 'ground' | 'final';
+let saved: { spin: number; translate: number; zoom: number } | undefined;
 let spawnId = 0; // a newer spawn cancels the older one
 export async function spawn(viewer: Cesium.Viewer, a: Airport, r: Runway, end: RunwayEnd, kind: SpawnKind, status: (msg: string) => void = () => {}) {
   const id = ++spawnId;
@@ -105,6 +106,14 @@ export async function spawn(viewer: Cesium.Viewer, a: Airport, r: Runway, end: R
     pitch = -3;
   }
   let placed = Cesium.Cartesian3.ZERO;
+  // Cesium keeps gliding the camera after a drag or zoom (inertia). That glide would carry the camera
+  // off the runway, so zero it for 2 s around the jump and cancel any camera flight.
+  const ctl = viewer.scene.screenSpaceCameraController;
+  saved ??= { spin: ctl.inertiaSpin, translate: ctl.inertiaTranslate, zoom: ctl.inertiaZoom }; // defaults, kept across quick repeat spawns
+  const keep = saved;
+  ctl.inertiaSpin = ctl.inertiaTranslate = ctl.inertiaZoom = 0;
+  viewer.camera.cancelFlight();
+  setTimeout(() => { ctl.inertiaSpin = keep.spin; ctl.inertiaTranslate = keep.translate; ctl.inertiaZoom = keep.zoom; }, 2000);
   const place = (groundM: number) => {
     placed = Cesium.Cartesian3.fromDegrees(lon, lat, groundM + up);
     viewer.camera.setView({ destination: placed,
