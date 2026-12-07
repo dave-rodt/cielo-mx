@@ -46,7 +46,7 @@ function start() {
   const go = async (kind: 'ground' | 'final') => {
     const [ri, ei] = rwySel.value.split(':').map(Number);
     const r = cur().runways[ri];
-    await spawn(viewer, cur(), r, r.ends[ei], kind);
+    await spawn(viewer, cur(), r, r.ends[ei], kind, msg => { $('status').textContent = msg; });
   };
   $('spawnGround').onclick = () => go('ground');
   $('spawnAir').onclick = () => go('final');
