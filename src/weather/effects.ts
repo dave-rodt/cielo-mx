@@ -2,6 +2,7 @@ import * as Cesium from 'cesium';
 import type { Conditions } from './weather';
 import type { CloudLayer } from './awc';
 import { mulberry32 } from './turbulence';
+import { windAt } from './wind';
 import { PRESETS, type PresetName } from '../core/presets';
 
 // Visual weather: fog from visibility, cloud sprites from METAR layers, sun from the real clock.
@@ -13,6 +14,10 @@ const COVERAGE: Record<CloudLayer['cover'], number> = { FEW: 0.18, SCT: 0.42, BK
 
 export class WeatherFx {
   private clouds: Cesium.CloudCollection;
+  // Clouds drift with the wind at their altitude. Each layer keeps the distance (m) it has drifted east and north; cloud cells are
+  // fixed in the drifting frame, so the same cell always gives the same cloud.
+  private drift = [{ e: 0, n: 0 }, { e: 0, n: 0 }, { e: 0, n: 0 }]; private drift0 = [{ e: 0, n: 0 }, { e: 0, n: 0 }, { e: 0, n: 0 }];
+  private meta: { li: number; lat: number; lon: number; z: number }[] = []; private lastDriftAt = performance.now();
   private invVis = 0; sunElevDeg = 45; private fogMat: Cesium.Material;
   private key = ''; private lastPos: [number, number] = [NaN, NaN];
   count = 0;
@@ -76,6 +81,19 @@ export class WeatherFx {
     this.fogMat.uniforms.fogColor = new Cesium.Cartesian3(0.80 * b, 0.82 * b, 0.85 * b);
   }
 
+  // Called about once a second: advance each layer's drift by the wind at its altitude, then move the sprites.
+  driftClouds(cond: Conditions) {
+    const now = performance.now(), dt = Math.min(5, (now - this.lastDriftAt) / 1000); this.lastDriftAt = now;
+    cond.clouds.slice(0, 3).forEach((layer, li) => {
+      const w = windAt(cond.profile, cond.groundElevM + layer.baseM + 300); // NED: north, east
+      this.drift[li].n += w[0] * dt; this.drift[li].e += w[1] * dt;
+    });
+    for (let i = 0; i < this.meta.length; i++) {
+      const m = this.meta[i], d = this.drift[m.li];
+      this.clouds.get(i).position = Cesium.Cartesian3.fromDegrees(m.lon + d.e / (M_PER_DEG * COS_LAT), m.lat + d.n / M_PER_DEG, m.z);
+    }
+  }
+
   // Rebuild cloud sprites when the aircraft moved 1.5 km, the layers changed, or the preset changed.
   // mslOffset converts sea-level altitude to ellipsoid height (h = msl - mslOffset).
   updateClouds(cond: Conditions, latDeg: number, lonDeg: number, mslOffset: number, preset: PresetName) {
@@ -83,19 +101,24 @@ export class WeatherFx {
     const p = PRESETS[preset];
     const key = JSON.stringify([cond.clouds.map(c => [c.cover, Math.round(c.baseM / 50)]), Math.round(cond.groundElevM / 50), preset, Math.round(mslOffset / 20), Math.round(reach / 500)]);
     const moved = Math.hypot((latDeg - this.lastPos[0]) * M_PER_DEG, (lonDeg - this.lastPos[1]) * M_PER_DEG * COS_LAT);
-    if (key === this.key && !(moved > 1500)) return;
+    const driftMoved = Math.max(...this.drift.map((d, i) => Math.hypot(d.e - this.drift0[i].e, d.n - this.drift0[i].n)));
+    if (key === this.key && !(moved > 1500) && !(driftMoved > 1500)) return;
+    this.drift0 = this.drift.map(d => ({ ...d }));
     this.key = key; this.lastPos = [latDeg, lonDeg];
-    this.clouds.removeAll();
+    this.clouds.removeAll(); this.meta = [];
     this.count = 0;
-    const cx = Math.floor(lonDeg * M_PER_DEG * COS_LAT / CELL_M), cy = Math.floor(latDeg * M_PER_DEG / CELL_M), R = Math.ceil(p.cloudRadiusM / CELL_M);
+    const R = Math.ceil(p.cloudRadiusM / CELL_M);
     const cands: { d: number; lat: number; lon: number; layer: CloudLayer; li: number; rnd: () => number }[] = [];
     cond.clouds.slice(0, 3).forEach((layer, li) => {
+      // Where the aircraft is in this layer's drifting frame.
+      const dr = this.drift[li], fLat = latDeg - dr.n / M_PER_DEG, fLon = lonDeg - dr.e / (M_PER_DEG * COS_LAT);
+      const cx = Math.floor(fLon * M_PER_DEG * COS_LAT / CELL_M), cy = Math.floor(fLat * M_PER_DEG / CELL_M);
       for (let iy = cy - R; iy <= cy + R; iy++) for (let ix = cx - R; ix <= cx + R; ix++) {
         // The same cell always gives the same cloud (fixed seed), so clouds stay put in the world.
         const rnd = mulberry32((ix * 73856093) ^ (iy * 19349663) ^ ((li + 1) * 83492791));
         if (rnd() > COVERAGE[layer.cover]) continue;
         const lon = (ix + rnd()) * CELL_M / (M_PER_DEG * COS_LAT), lat = (iy + rnd()) * CELL_M / M_PER_DEG;
-        const d = Math.hypot((lat - latDeg) * M_PER_DEG, (lon - lonDeg) * M_PER_DEG * COS_LAT);
+        const d = Math.hypot((lat - fLat) * M_PER_DEG, (lon - fLon) * M_PER_DEG * COS_LAT);
         if (d <= Math.min(p.cloudRadiusM, reach)) cands.push({ d, lat, lon, layer, li, rnd });
       }
     });
@@ -104,8 +127,10 @@ export class WeatherFx {
       const flat = c.layer.cover === 'BKN' || c.layer.cover === 'OVC' || c.layer.cover === 'VV';
       const w = flat ? 4500 + c.rnd() * 2000 : 1800 + c.rnd() * 2200, h = flat ? 600 + c.rnd() * 300 : 700 + c.rnd() * 700;
       const baseMsl = cond.groundElevM + c.layer.baseM;
+      const z = baseMsl + h / 2 - mslOffset, dr = this.drift[c.li];
+      this.meta.push({ li: c.li, lat: c.lat, lon: c.lon, z });
       this.clouds.add({
-        position: Cesium.Cartesian3.fromDegrees(c.lon, c.lat, baseMsl + h / 2 - mslOffset),
+        position: Cesium.Cartesian3.fromDegrees(c.lon + dr.e / (M_PER_DEG * COS_LAT), c.lat + dr.n / M_PER_DEG, z),
         scale: new Cesium.Cartesian2(w, h), brightness: flat ? 0.8 : 1, slice: 0.3 + c.rnd() * 0.4,
       });
       this.count++;

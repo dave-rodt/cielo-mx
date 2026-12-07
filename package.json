@@ -14,9 +14,11 @@
     "worker:deploy": "npx wrangler deploy --config worker/wrangler.toml"
   },
   "dependencies": {
-    "cesium": "^1.148.1"
+    "cesium": "^1.148.1",
+    "leaflet": "^1.9.4"
   },
   "devDependencies": {
+    "@types/leaflet": "^1.9.23",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
     "vite-plugin-cesium": "^1.2.23",

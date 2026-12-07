@@ -6,9 +6,21 @@ Testing decision: Mac only in Phases 2-5. One 10-minute iPad check after Phase 4
 Control decision: iPad uses tilt-to-steer. Bluetooth controller later.
 Sounds: synthesized in code (Web Audio), in Phase 5. FlightGear sounds not used (mixed licenses).
 
-## Phase 4 (live traffic): approved, building next
-User answers (2026-12-07): OpenSky account OK, plane icons OK (preview in docs/icons-preview.html), Leaflet + OSM OK. User wants the world to feel more alive: ideas offered (traffic, clouds drifting with wind, night city lights, optional 3D buildings on High, sound in Phase 5, 2D map animation). User has not yet chosen which ones.
-OpenSky API client created by the user. Credentials file `credentials_opensky.json` sits in the project folder, git-ignored (`credentials*.json` in .gitignore), never committed. Secrets `OPENSKY_CLIENT_ID` and `OPENSKY_CLIENT_SECRET` are set on the Worker `cielo-mx-wx`. Verified: token request 200 (30 min lifetime), `/states/all` call 200 with 39 aircraft in a box over central Mexico, 3,998 credits left of 4,000 (standard account). Suggest the user moves the credentials file out of the repo folder.
+## Phase 4 (live traffic): built, waiting on an adsb.lol key and the user's Mac test
+Built (all pushed):
+- Worker route `/traffic/area` (adsb.lol only, 20 s cache, boxes snapped to 0.5 deg so viewers share answers, stale copy up to 10 min served when the source fails, optional secret `ADSBLOL_KEY`). Deployed.
+- `src/traffic/normalize.ts` parsers (adsb.lol and OpenSky), `motion.ts` dead reckoning (extrapolates up to 60 s, fade after 60 s of data age, drop at 90 s), `icons.ts`, `traffic.ts` (polling every 20 s with backoff, billboards and labels, tap to select, details panel, Follow camera, caps 30/60/100 by preset).
+- `src/ui/map2d.ts`: Leaflet map with OSM tiles (dark look through a CSS filter), your trail, traffic, followed flight, Center button.
+- Clouds drift with the real wind at their altitude (checked: 8 s at 40 kt moved them 165 m).
+- 52 tests (parsers on real data, motion, boxes). Headless check with a real saved adsb.lol response (71 aircraft): 60 drawn at Medium, selecting and following work, 61 markers on the map.
+
+Findings that shaped the design (2026-12-07):
+- Cloudflare Workers cannot reach OpenSky (login and data both return 522). adsb.fi, adsb.one and airplanes.live return 403 to non-browser clients; not worked around. OpenSky parser kept for a future proxy. OpenSky secrets removed from the Worker; the user's file `credentials_opensky.json` is git-ignored in the project folder.
+- adsb.lol allows 500 requests/day per IP without a key. Workers share IP addresses, so the Worker sometimes gets 429 (answered as "source busy" with a stale copy if one exists). Retrying from another address to dodge the quota was considered and rejected. The legitimate fix is a free adsb.lol key (1,000/day, per key): the user requests it at https://www.adsb.lol/mmb, then `npx wrangler secret put ADSBLOL_KEY --config worker/wrangler.toml`.
+- OSM tile policy (https://operations.osmfoundation.org/policies/tiles/): attribution must stay visible, no prefetch, no offline use. Phase 7 PWA must NOT cache tile.openstreetmap.org tiles. If OSM blocks us, switch provider.
+- Icons are camera-facing billboards turned along the screen direction of motion, not 3D models (user agreed).
+
+Not done / limits: the live Worker path could not be tested end to end because of the quota (tested with real saved data). Traffic on the ground is shown within 12 km only. Pressure altitude is converted to height with the runway offset (estimated). City lights at night: after the iPad check (user said yes). 3D buildings: optional later.
 
 ## To revisit later
 - Fog: user says "okish" (2026-12-07). Revisit look and strength (FOG_GAIN, fog color, sky tint, layer depth), night behavior, clouds inside fog.

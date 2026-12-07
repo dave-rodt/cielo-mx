@@ -19,6 +19,7 @@ const CAMS: Cam[] = ['chase', 'cockpit', 'orbit'];
 export class Sim {
   model = new FlightModel(CJ3);
   running = false; paused = false; cam: Cam = 'chase';
+  camOverride = false; // true while something else (following a real flight) controls the camera
   onRestart: () => void = () => {};
   onExit: () => void = () => {};
   private view: AircraftView | null = null;
@@ -158,7 +159,8 @@ export class Sim {
     this.pos = f.pos;
     this.view?.update(f.matrix, m.gearDown, this.cam !== 'cockpit');
     const up = new Cesium.Cartesian3(-f.ez.x, -f.ez.y, -f.ez.z);
-    if (this.cam === 'chase') {
+    if (this.camOverride) { /* the camera belongs to someone else */ }
+    else if (this.cam === 'chase') {
       // Camera 30 m behind and 8 m above, tilted down 5 degrees so the aircraft sits in the lower middle of the screen.
       const t = 0.09, c = Math.cos(t), s = Math.sin(t);
       const dir = new Cesium.Cartesian3(f.ex.x * c + f.ez.x * s, f.ex.y * c + f.ez.y * s, f.ex.z * c + f.ez.z * s);

@@ -40,3 +40,8 @@ Turbulence is always labeled "estimated". It is built from gusts, wind shear, co
 3. `npm run worker:deploy`. It prints a URL like `https://cielo-mx-wx.YOURNAME.workers.dev`.
 4. In the GitHub repo: Settings > Secrets and variables > Actions > Variables > New variable. Name `VITE_WX_API`, value = that URL without a trailing slash.
 5. Push any change (or re-run the workflow) to redeploy the site.
+
+## Live traffic and the 2D map (Phase 4)
+Traffic comes from adsb.lol through the Worker (`/traffic/area`). Tap an aircraft icon or a map marker to see details, press Follow to chase it, press Close to go back.
+Without a key adsb.lol allows 500 requests a day per address and the Worker shares addresses, so traffic can show "source busy". Fix: request a free key at https://www.adsb.lol/mmb (docs: keys give 1,000 requests a day), then in Terminal in this folder run `npx wrangler secret put ADSBLOL_KEY --config worker/wrangler.toml` and paste the key.
+The map uses OpenStreetMap tiles under their tile policy. Keep the attribution visible.

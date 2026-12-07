@@ -10,6 +10,9 @@ import { Hud } from './ui/hud';
 import { mountTouchUI } from './ui/touch';
 import { Weather } from './weather/weather';
 import { WeatherFx } from './weather/effects';
+import { Traffic } from './traffic/traffic';
+import { Map2D } from './ui/map2d';
+import { eulerFromQ } from './flight/math';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -57,6 +60,29 @@ function start() {
 
   const fx = new WeatherFx(viewer);
   let fxOffset = 0; // sea-level offset used before the first spawn (updated by every spawn)
+  // Live traffic, details panel, follow camera, 2D map.
+  const traffic = new Traffic(viewer);
+  let curPos: [number, number] = [19.4, -99.1];
+  const renderTfc = () => {
+    const hex = traffic.selected, lines = hex ? traffic.details(hex) : null;
+    $('tfc').style.display = lines ? 'block' : 'none';
+    if (lines && hex) { $('tfcText').textContent = lines.join('\n'); $('tfcFollow').textContent = traffic.following === hex ? 'Stop following' : 'Follow'; }
+    else if (hex) traffic.select(null); // the selected aircraft left the area
+  };
+  traffic.onChange = renderTfc;
+  traffic.onFollowChange = on => {
+    sim.camOverride = on;
+    viewer.scene.screenSpaceCameraController.enableInputs = true;
+    if (!on) { if (sim.running) sim.setCam(sim.cam); else viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY); }
+  };
+  $('tfcFollow').onclick = () => { const h = traffic.selected; if (!h) return; if (traffic.following === h) traffic.stopFollow(); else traffic.follow(h); };
+  $('tfcClose').onclick = () => { if (traffic.following) traffic.stopFollow(); traffic.select(null); };
+  const trafficMode = $<HTMLSelectElement>('trafficMode');
+  trafficMode.onchange = () => { traffic.enabled = trafficMode.value === 'on'; if (!traffic.enabled) { traffic.stopFollow(); traffic.select(null); } trafficMode.blur(); };
+  const map2d = new Map2D($('map2d'), traffic, () => sim.running ? { lat: sim.model.lat * 180 / Math.PI, lon: sim.model.lon * 180 / Math.PI, headingDeg: eulerFromQ(sim.model.q).psi * 180 / Math.PI } : null, () => curPos);
+  const mapMode = $<HTMLSelectElement>('mapMode');
+  mapMode.onchange = () => { map2d.setVisible(mapMode.value === 'on'); mapMode.blur(); };
+
   // Weather mode and time of day.
   const wxMode = $<HTMLSelectElement>('wxMode'), timeMode = $<HTMLSelectElement>('timeMode'), hour = $<HTMLInputElement>('hour');
   const readManual = () => {
@@ -81,11 +107,15 @@ function start() {
     let lat: number, lon: number;
     if (sim.running) { lat = sim.model.lat * 180 / Math.PI; lon = sim.model.lon * 180 / Math.PI; }
     else { const c = Cesium.Cartographic.fromCartesian(viewer.camera.position); lat = Cesium.Math.toDegrees(c.latitude); lon = Cesium.Math.toDegrees(c.longitude); }
+    curPos = [lat, lon];
+    traffic.preset = presetSel.value as PresetName; traffic.mslOffset = sim.running ? sim.model.mslOffset : fxOffset;
+    traffic.tick(lat, lon); $('tfcStatus').textContent = traffic.enabled ? `${traffic.status}\nData: adsb.lol (ODbL)` : 'traffic off'; renderTfc();
     weather.tick(lat, lon); showWx();
     const cond = weather.conditions;
     const agl = sim.running ? sim.model.out.aglM : Cesium.Cartographic.fromCartesian(viewer.camera.position).height;
     fx.setFog(cond.visM, agl);
     fx.setSun(clockFor(lon), lat, lon);
+    fx.driftClouds(cond);
     fx.updateClouds(cond, lat, lon, sim.running ? sim.model.mslOffset : fxOffset, presetSel.value as PresetName);
   }, 1000);
 
@@ -116,5 +146,5 @@ function start() {
       `alt ${c.height.toFixed(0)} m (ellipsoid), ${agl} m above ground\n` +
       `tiles ${viewer.scene.globe.tilesLoaded ? 'ready' : 'loading'}`;
   });
-  Object.assign(window, { viewer, sim, weather, fx }); // handy for console debugging and the headless smoke check
+  Object.assign(window, { viewer, sim, weather, fx, traffic }); // handy for console debugging and the headless smoke check
 }

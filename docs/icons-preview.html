@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Cielo MX: traffic icon preview</title>
+<style>
+  body { margin: 0; font: 14px system-ui, sans-serif; background: #0e141b; color: #e8eef5; padding: 24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; } p { margin: 4px 0 16px; opacity: .8; max-width: 760px; }
+  .row { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
+  .card { width: 170px; padding: 12px; border-radius: 12px; background: #18222d; text-align: center; }
+  .card svg { width: 64px; height: 64px; display: block; margin: 8px auto; }
+  .card b { display: block; } .card small { opacity: .7; }
+  .sky { background: linear-gradient(#5a9be0, #bcd8f2); } .map { background: #22303d; }
+  .stage { position: relative; height: 260px; border-radius: 12px; overflow: hidden; margin-bottom: 8px; }
+  .plane { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; }
+  .lbl { position: absolute; font: 11px ui-monospace, monospace; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; white-space: nowrap; }
+  svg .fill { fill: #f2f6fa; stroke: #0b1117; stroke-width: 1.2; } .blue .fill { fill: #2b7de9; } .gold .fill { fill: #ffd166; }
+  .old { opacity: .35; }
+  @keyframes fly1 { from { left: -5%; top: 70%; } to { left: 105%; top: 30%; } }
+  @keyframes fly2 { from { left: 105%; top: 20%; } to { left: -5%; top: 80%; } }
+  @keyframes fly3 { from { left: 20%; top: 110%; } to { left: 70%; top: -10%; } }
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+  <symbol id="airliner" viewBox="0 0 48 48"><g class="fill"><path d="M24 2c2 0 3 4 3 10v26l4 5v2l-7-2-7 2v-2l4-5V12c0-6 1-10 3-10z"/><path d="M21 17 3 31v3l18-6h6l18 6v-3L27 17z"/><circle cx="14" cy="28" r="2.2"/><circle cx="34" cy="28" r="2.2"/></g></symbol>
+  <symbol id="bizjet" viewBox="0 0 48 48"><g class="fill"><path d="M24 4c1.6 0 2.4 3 2.4 8v24l3 4v2l-5.4-1.5L18.6 42v-2l3-4V12c0-5 .8-8 2.4-8z"/><path d="M21.6 20 8 31v2.5l13.6-4h4.8l13.6 4V31L26.4 20z"/></g></symbol>
+  <symbol id="prop" viewBox="0 0 48 48"><g class="fill"><path d="M24 6c1.4 0 2 2 2 6v24l2.6 4v2L24 41l-4.6 1v-2L22 36V12c0-4 .6-6 2-6z"/><path d="M5 22h38v5H5z"/><path d="M16 40h16v3H16z"/><path d="M19 4h10v2H19z"/></g></symbol>
+  <symbol id="heli" viewBox="0 0 48 48"><g class="fill"><ellipse cx="24" cy="22" rx="6" ry="9"/><path d="M22.8 30h2.4v14h-2.4z"/><path d="M18 43h12v2H18z"/></g><g fill="none" stroke="#0b1117" stroke-width="1.4" opacity=".85"><circle cx="24" cy="22" r="19"/><path d="M5 22h38M24 3v38"/></g></symbol>
+  <symbol id="me" viewBox="0 0 48 48"><g class="fill"><path d="M24 3c1.6 0 2.4 3 2.4 8v25l3.6 5v2l-6-2-6 2v-2l3.6-5V11c0-5 .8-8 2.4-8z"/><path d="M21.6 18 7 31v2.5l14.6-4.5h4.8L41 33.5V31L26.4 18z"/><path d="M18 40h12v2.5H18z"/></g></symbol>
+</defs></svg>
+
+<h1>Traffic icons (preview, nothing is wired into the simulator yet)</h1>
+<p>Each real aircraft is drawn as a small top-down silhouette, rotated to its true track. Size follows its ADS-B category. Hover labels show callsign and altitude. Colors: white = normal traffic, blue = the flight you are following, gold = you. Faded = data older than 30 s.</p>
+
+<div class="row">
+  <div class="card map"><svg><use href="#airliner"/></svg><b>Airliner</b><small>A320, B738, B789<br>category A3-A5</small></div>
+  <div class="card map"><svg><use href="#bizjet"/></svg><b>Business jet</b><small>Citation, Phenom<br>category A1-A2</small></div>
+  <div class="card map"><svg><use href="#prop"/></svg><b>Light aircraft</b><small>small props<br>category A1</small></div>
+  <div class="card map"><svg><use href="#heli"/></svg><b>Helicopter</b><small>category A7</small></div>
+  <div class="card map blue"><svg><use href="#airliner"/></svg><b>Followed</b><small>blue, with a ring</small></div>
+  <div class="card map gold"><svg><use href="#me"/></svg><b>You</b><small>gold</small></div>
+  <div class="card map old"><svg><use href="#airliner"/></svg><b>Old data</b><small>faded after 30 s</small></div>
+</div>
+
+<h1>What it will feel like</h1>
+<p>Movement below is a mock-up: icons glide, turn smoothly toward their track and leave a fading trail. In the simulator, positions come from real ADS-B data and are smoothed between updates.</p>
+<div class="stage map" id="map"></div>
+<div class="stage sky" id="sky"></div>
+
+<script>
+function plane(stage, sym, cls, anim, dur, label, angle) {
+  const p = document.createElement('div'); p.className = 'plane ' + cls;
+  p.style.animation = `${anim} ${dur}s linear infinite`; p.style.transform = `rotate(${angle}deg)`;
+  p.innerHTML = `<svg width="34" height="34"><use href="#${sym}"/></svg>`;
+  const l = document.createElement('div'); l.className = 'lbl'; l.textContent = label; l.style.left = '24px'; l.style.top = '-4px'; l.style.transform = `rotate(${-angle}deg)`; l.style.transformOrigin = 'left top';
+  p.appendChild(l); stage.appendChild(p);
+}
+for (const [id, tint] of [['map', ''], ['sky', '']]) {
+  const s = document.getElementById(id);
+  plane(s, 'airliner', '', 'fly1', 14, 'VOI1202  37,975 ft', 75);
+  plane(s, 'airliner', 'blue', 'fly2', 17, 'AMX147  9,675 ft', -110);
+  plane(s, 'bizjet', '', 'fly3', 21, 'XA-MAO  22,750 ft', 35);
+}
+</script></body></html>
