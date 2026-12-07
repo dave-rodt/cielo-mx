@@ -52,8 +52,13 @@ function start() {
   $('spawnAir').onclick = () => go('final');
 
   startStats($('stats'), () => {
-    const c = Cesium.Cartographic.fromCartesian(viewer.camera.position);
-    return `alt ${c.height.toFixed(0)} m  tiles ${viewer.scene.globe.tilesLoaded ? "ready" : "loading"}`;
+    const cam = viewer.camera, c = Cesium.Cartographic.fromCartesian(cam.position);
+    const g = viewer.scene.globe.getHeight(c);
+    const agl = g === undefined ? 'n/a' : (c.height - g).toFixed(0);
+    return `lat ${Cesium.Math.toDegrees(c.latitude).toFixed(4)} lon ${Cesium.Math.toDegrees(c.longitude).toFixed(4)}\n` +
+      `hdg ${Cesium.Math.toDegrees(cam.heading).toFixed(0)} pitch ${Cesium.Math.toDegrees(cam.pitch).toFixed(0)}\n` +
+      `alt ${c.height.toFixed(0)} m (ellipsoid), ${agl} m above ground\n` +
+      `tiles ${viewer.scene.globe.tilesLoaded ? 'ready' : 'loading'}`;
   });
   (window as unknown as { viewer: Cesium.Viewer }).viewer = viewer; // handy for console debugging
 }
