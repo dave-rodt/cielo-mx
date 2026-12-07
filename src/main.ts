@@ -4,6 +4,10 @@ import { AIRPORTS, REQUIRED } from './data/airports';
 import { PRESETS, DEFAULT_PRESET, type PresetName } from './core/presets';
 import { startStats } from './core/stats';
 import { createViewer, applyPreset, showRunways, spawn } from './globe/globe';
+import { Sim } from './sim';
+import { Controls } from './ui/controls';
+import { Hud } from './ui/hud';
+import { mountTouchUI } from './ui/touch';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -43,11 +47,26 @@ function start() {
   };
   aptSel.onchange = fillRunways; fillRunways();
 
+  const controls = new Controls();
+  const sim = new Sim(viewer, controls, new Hud());
+  mountTouchUI($('touch'), controls);
+  $('panel').querySelector('strong')!.addEventListener('click', () => $('panel').classList.toggle('collapsed'));
+
+  let lastKind: 'ground' | 'final' = 'ground';
+  let spawning = false;
   const go = async (kind: 'ground' | 'final') => {
-    const [ri, ei] = rwySel.value.split(':').map(Number);
-    const r = cur().runways[ri];
-    await spawn(viewer, cur(), r, r.ends[ei], kind, msg => { $('status').textContent = msg; });
+    if (spawning) return;
+    spawning = true; lastKind = kind;
+    (document.activeElement as HTMLElement | null)?.blur(); // keep arrow keys from changing the dropdowns
+    sim.stop();
+    try {
+      const [ri, ei] = rwySel.value.split(':').map(Number);
+      const r = cur().runways[ri];
+      const pose = await spawn(viewer, cur(), r, r.ends[ei], kind, msg => { $('status').textContent = msg; });
+      sim.start(pose);
+    } finally { spawning = false; }
   };
+  sim.onRestart = () => go(lastKind);
   $('spawnGround').onclick = () => go('ground');
   $('spawnAir').onclick = () => go('final');
 
@@ -60,5 +79,5 @@ function start() {
       `alt ${c.height.toFixed(0)} m (ellipsoid), ${agl} m above ground\n` +
       `tiles ${viewer.scene.globe.tilesLoaded ? 'ready' : 'loading'}`;
   });
-  (window as unknown as { viewer: Cesium.Viewer }).viewer = viewer; // handy for console debugging
+  Object.assign(window, { viewer, sim }); // handy for console debugging and the headless smoke check
 }

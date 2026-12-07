@@ -14,6 +14,26 @@
     #panel button { background: #2b7de9; color: #fff; }
     #panel button.alt { background: #3a4656; }
     #stats { margin-top: 8px; font: 12px ui-monospace, monospace; white-space: pre; opacity: .9; }
+
+    #hud { display: none; position: fixed; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 4;
+      background: rgba(10,14,20,.7); color: #eee; padding: 8px 10px; border-radius: 10px; pointer-events: none; text-align: left; }
+    #hudRow { display: flex; gap: 10px; align-items: center; }
+    #hudText { font: 12px/1.35 ui-monospace, monospace; white-space: pre; }
+    #hudWarn { color: #ff6b6b; font: bold 13px ui-monospace, monospace; min-height: 16px; margin-top: 4px; }
+    #touch { position: fixed; inset: 0; z-index: 4; pointer-events: none; touch-action: none; user-select: none; -webkit-user-select: none; }
+    #touch > * { pointer-events: auto; }
+    #thr { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: max(70px, env(safe-area-inset-bottom)); width: 64px; height: 220px;
+      background: rgba(10,14,20,.6); border: 2px solid #8895a7; border-radius: 12px; overflow: hidden; touch-action: none; }
+    #thrFill { position: absolute; bottom: 0; left: 0; right: 0; height: 0; background: #2b7de9; }
+    #thr span { position: absolute; top: 4px; width: 100%; text-align: center; font: bold 11px system-ui; color: #fff; }
+    #stick { position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: max(70px, env(safe-area-inset-bottom)); width: 170px; height: 170px;
+      background: rgba(10,14,20,.5); border: 2px solid #8895a7; border-radius: 50%; touch-action: none; }
+    #knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; background: #2b7de9; }
+    #thr.off, #stick.off { display: none; }
+    #btns { position: absolute; left: 50%; transform: translateX(-50%); bottom: max(8px, env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; max-width: 70%; }
+    #btns button { font: 13px system-ui; padding: 8px 10px; border: 0; border-radius: 8px; background: rgba(43,125,233,.9); color: #fff; touch-action: none; }
+    #tiltMsg { position: absolute; left: 50%; transform: translateX(-50%); bottom: 90px; max-width: 60%; text-align: center; color: #ffd166; font: 12px system-ui; }
+    #panel.collapsed > :not(strong) { display: none; } #panel strong { cursor: pointer; }
     #notice { position: fixed; inset: 0; z-index: 10; display: none; background: rgba(0,0,0,.88); color: #eee;
       align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
     #notice div { max-width: 460px; } #notice input { width: 100%; font-size: 16px; padding: 8px; margin: 8px 0; box-sizing: border-box; }
@@ -32,6 +52,8 @@
     <label>Quality</label><select id="preset"></select>
     <div id="stats"></div>
   </div>
+  <div id="hud"><div id="hudRow"><canvas id="adi" width="110" height="110"></canvas><div id="hudText"></div></div><div id="hudWarn"></div></div>
+  <div id="touch"></div>
   <div id="notice"><div>
     <h3>Cesium ion token needed</h3>
     <p>Create a free account at <b>ion.cesium.com</b>, open "Access Tokens", copy the default token and paste it here.

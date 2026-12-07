@@ -134,5 +134,6 @@ export async function spawn(viewer: Cesium.Viewer, a: Airport, r: Runway, end: R
       status(viewer.scene.globe.tilesLoaded ? '' : 'Terrain is slow to load (network).');
     }
   } finally { release(); }
-  return { heading: hdg, groundHeightM: h };
+  return { kind, lat, lon, headingDeg: hdg, groundH: h, upM: up, datasetElevM: datasetM };
 }
+export type SpawnPose = Awaited<ReturnType<typeof spawn>>;

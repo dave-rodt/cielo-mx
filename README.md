@@ -22,3 +22,9 @@ In Cesium ion, restrict the token to your site URL.
 
 ## Other commands
 `npm test`, `npm run build`, `npm run data` (rebuild the airport file).
+
+## Flying (Phase 2)
+1. Pick an airport and runway, then "Spawn on runway" (cold start on the runway) or "Spawn on 5 NM final" (landing practice).
+2. Keys: arrows = pitch and roll (up arrow pushes the nose down, down arrow pulls up). A/D = rudder. W/S = throttle. B or Space = brakes (hold). G = gear. F/V = flaps down/up. C = camera. P = pause. R = restart. T = auto-trim and bank assist on/off.
+3. Takeoff: flaps 15 (press F once, the runway spawn already sets 15), hold W until full throttle, at about 105-120 knots hold the down arrow to rotate, then press G to raise the gear.
+4. Touch: use the throttle slider and the round stick. "Tilt" turns on tilt-to-steer (UNTESTED, needs an iPad).
