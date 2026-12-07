@@ -1,6 +1,8 @@
 import type { FlightModel } from '../flight/model';
 import { eulerFromQ } from '../flight/math';
 
+// Wind from direction and speed, from the north/east components of the air mass velocity (m/s).
+const windFrom = (n: number, e: number) => { const sp = Math.hypot(n, e) * 1.94384; return sp < 0.5 ? 'CALM' : `${String(Math.round(((Math.atan2(-e, -n) * 180 / Math.PI) + 360) % 360) || 360).padStart(3, '0')}/${sp.toFixed(0)}kt`; };
 const KT = 1.94384, FT = 3.28084, FPM = 196.85, DEG = 180 / Math.PI;
 
 export class Hud {
@@ -20,7 +22,7 @@ export class Hud {
       `ALT ${alt.toFixed(0)} ft (est. MSL)\n` +
       `VS ${(v.vsMps * FPM).toFixed(0)} fpm   AGL ${Number.isFinite(v.aglM) ? (v.aglM * FT).toFixed(0) : '--'} ft\n` +
       `HDG ${hdg.toFixed(0)}° true   GS ${(v.groundSpeed * KT).toFixed(0)} kt\n` +
-      `AoA ${(v.alpha * DEG).toFixed(1)}°   G ${v.nz.toFixed(1)}\n` +
+      `AoA ${(v.alpha * DEG).toFixed(1)}°   G ${v.nz.toFixed(1)}   WIND ${windFrom(v.windN, v.windE)}\n` +
       `THR ${(m.throttle * 100).toFixed(0)}%   FLAPS ${m.cfg.flaps[m.flapIdx].label}   GEAR ${m.gearDown ? 'DOWN' : 'UP'}\n` +
       `TRIM/ASSIST ${o.autoTrim ? 'ON' : 'OFF'}   CAM ${o.camera.toUpperCase()}`;
     const w: string[] = [];

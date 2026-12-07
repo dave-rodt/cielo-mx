@@ -3,6 +3,7 @@ import metarJson from './fixtures/metar.json';
 import omJson from './fixtures/openmeteo.json';
 import { parseMetar, parseMetars, parsePireps } from '../src/weather/awc';
 import { parseOm, omUrl } from '../src/weather/openmeteo';
+import { Gusts, mulberry32 } from '../src/weather/turbulence';
 import { windVector, buildProfile, windAt } from '../src/weather/wind';
 
 describe('METAR parser (real fixtures from aviationweather.gov)', () => {
@@ -55,4 +56,15 @@ describe('wind', () => {
     const mid = windAt([{ hMsl: 0, u: 0, v: 0 }, { hMsl: 1000, u: 10, v: 20 }], 500);
     expect(mid).toEqual([10, 5, 0]); // NED: north 10, east 5
   });
+});
+
+describe('gusts', () => {
+  it('have the requested standard deviation and are time-correlated', () => {
+    const g = new Gusts(mulberry32(1), 2); const xs: number[] = [];
+    for (let i = 0; i < 60 * 600; i++) xs.push(g.step(1 / 60, 3)[0]);
+    const mean = xs.reduce((a, b) => a + b) / xs.length, sd = Math.sqrt(xs.reduce((a, b) => a + (b - mean) ** 2, 0) / xs.length);
+    expect(sd).toBeGreaterThan(2.4); expect(sd).toBeLessThan(3.6);
+    expect(Math.abs(xs[1000] - xs[1001])).toBeLessThan(0.3); // neighbouring steps are close
+  });
+  it('are zero when sigma is zero', () => { const g = new Gusts(mulberry32(2)); expect(g.step(0.1, 0)).toEqual([0, 0, 0]); });
 });

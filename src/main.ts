@@ -9,6 +9,7 @@ import { Controls } from './ui/controls';
 import { Hud } from './ui/hud';
 import { mountTouchUI } from './ui/touch';
 import { Weather } from './weather/weather';
+import { WeatherFx } from './weather/effects';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -49,11 +50,13 @@ function start() {
   aptSel.onchange = fillRunways; fillRunways();
 
   const controls = new Controls();
-  const sim = new Sim(viewer, controls, new Hud());
+  const weather = new Weather();
+  const sim = new Sim(viewer, controls, new Hud(), weather);
   mountTouchUI($('touch'), controls);
   $('panel').querySelector('strong')!.addEventListener('click', () => $('panel').classList.toggle('collapsed'));
 
-  const weather = new Weather();
+  const fx = new WeatherFx(viewer);
+  let fxOffset = 0; // sea-level offset used before the first spawn (updated by every spawn)
   const showWx = () => { $('wx').textContent = weather.describe(); };
   weather.onChange = showWx; showWx();
   setInterval(() => {
@@ -62,6 +65,10 @@ function start() {
     if (sim.running) { lat = sim.model.lat * 180 / Math.PI; lon = sim.model.lon * 180 / Math.PI; }
     else { const c = Cesium.Cartographic.fromCartesian(viewer.camera.position); lat = Cesium.Math.toDegrees(c.latitude); lon = Cesium.Math.toDegrees(c.longitude); }
     weather.tick(lat, lon); showWx();
+    const cond = weather.conditions;
+    fx.setFog(cond.visM);
+    fx.setSun(new Date());
+    fx.updateClouds(cond, lat, lon, sim.running ? sim.model.mslOffset : fxOffset, presetSel.value as PresetName);
   }, 1000);
 
   let lastKind: 'ground' | 'final' = 'ground';
@@ -75,7 +82,7 @@ function start() {
       const [ri, ei] = rwySel.value.split(':').map(Number);
       const r = cur().runways[ri];
       const pose = await spawn(viewer, cur(), r, r.ends[ei], kind, msg => { $('status').textContent = msg; });
-      sim.start(pose);
+      sim.start(pose); fxOffset = sim.model.mslOffset;
     } finally { spawning = false; }
   };
   sim.onRestart = () => go(lastKind);
@@ -91,5 +98,5 @@ function start() {
       `alt ${c.height.toFixed(0)} m (ellipsoid), ${agl} m above ground\n` +
       `tiles ${viewer.scene.globe.tilesLoaded ? 'ready' : 'loading'}`;
   });
-  Object.assign(window, { viewer, sim, weather }); // handy for console debugging and the headless smoke check
+  Object.assign(window, { viewer, sim, weather, fx }); // handy for console debugging and the headless smoke check
 }

@@ -37,7 +37,7 @@ export class FlightModel {
   vel: V3 = [0, 0, 0]; q: Q = [1, 0, 0, 0]; rates: V3 = [0, 0, 0]; // rates p, q, r (rad/s, body, relative to NED)
   throttle = 0; thrustFrac = 0; flapIdx = 0; gearDown = true; autoTrim = true; alphaTrim = 0;
   onGround = true; crashed: string | null = null; hardLanding = false; tailStrike = false; time = 0;
-  out = { ias: 0, tas: 0, mach: 0, alpha: 0, beta: 0, nz: 1, aglM: 0, stall: false, overspeed: false, vsMps: 0, groundSpeed: 0, aStall: 0 };
+  out = { windN: 0, windE: 0, ias: 0, tas: 0, mach: 0, alpha: 0, beta: 0, nz: 1, aglM: 0, stall: false, overspeed: false, vsMps: 0, groundSpeed: 0, aStall: 0 };
 
   constructor(public cfg: AircraftConfig) {}
 
@@ -139,6 +139,7 @@ export class FlightModel {
 
     // Outputs for the HUD.
     const o = this.out;
+    o.windN = env.wind[0]; o.windE = env.wind[1];
     o.tas = V; o.ias = Math.sqrt(2 * qbar / RHO0); o.mach = V / air.a; o.alpha = alpha; o.beta = beta;
     o.nz = -fb[2] / G; o.aglM = Number.isFinite(env.groundH) ? this.h - env.groundH : NaN;
     o.stall = alpha > 0.9 * A.aStall && !this.onGround; o.aStall = A.aStall;

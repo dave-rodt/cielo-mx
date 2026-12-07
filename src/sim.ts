@@ -3,10 +3,13 @@ import { FlightModel } from './flight/model';
 import { CJ3 } from './flight/aircraft';
 import { isa } from './flight/atmosphere';
 import { clamp } from './flight/math';
+import { windAt } from './weather/wind';
 import { AircraftView, bodyFrame } from './globe/aircraftView';
 import type { SpawnPose } from './globe/globe';
 import type { Controls } from './ui/controls';
 import type { Hud } from './ui/hud';
+import type { Weather, Conditions } from './weather/weather';
+import { Gusts } from './weather/turbulence';
 
 const STEP = 1 / 60, KT = 1 / 1.94384;
 type Cam = 'chase' | 'cockpit' | 'orbit';
@@ -23,7 +26,10 @@ export class Sim {
   private pos = new Cesium.Cartesian3(); private carto = new Cesium.Cartographic();
   private orbit: Cesium.Entity | null = null;
 
-  constructor(private viewer: Cesium.Viewer, private controls: Controls, private hud: Hud) {
+  private gusts = new Gusts();
+  private cond: Conditions | null = null;
+
+  constructor(private viewer: Cesium.Viewer, private controls: Controls, private hud: Hud, private weather: Weather) {
     viewer.scene.preUpdate.addEventListener(() => this.tick());
     const a = controls.actions, m = this.model;
     a.gear = () => m.toggleGear();
@@ -86,6 +92,7 @@ export class Sim {
     this.last = now;
     if (!this.running) return;
     const inp = this.controls.update(dt);
+    this.cond = this.weather.conditions; // once per frame
     if (!this.paused) {
       this.acc += dt;
       let n = 0;
@@ -101,7 +108,13 @@ export class Sim {
     const g = this.viewer.scene.globe.getHeight(c);
     // Terrain tiles change detail as the camera moves. Limit how fast the ground height may change so it never pops.
     if (g !== undefined) this.groundH += clamp(g - this.groundH, -0.2, 0.2);
-    m.step(STEP, inp, { groundH: this.groundH, wind: [0, 0, 0], dT: 0 });
+    const cd = this.cond!, mean = windAt(cd.profile, m.h + m.mslOffset);
+    // Gusts: the report's gust speed minus the mean wind, spread as noise. Fades out above 1,500 m above ground (the turbulence model takes over in 3d).
+    const agl = Number.isFinite(m.out.aglM) ? m.out.aglM : 0;
+    const surf = windAt(cd.profile, cd.groundElevM + 10), sm = Math.hypot(surf[0], surf[1]);
+    const sigma = Math.max(0, cd.gustMs - sm) / 3 * Math.max(0, 1 - agl / 1500);
+    const gv = this.gusts.step(STEP, sigma);
+    m.step(STEP, inp, { groundH: this.groundH, wind: [mean[0] + gv[0], mean[1] + gv[1], gv[2]], dT: cd.dT });
   }
 
   private render() {

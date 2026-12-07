@@ -7,10 +7,12 @@ export interface Preset {
   maxScreenSpaceError: number; // higher = coarser tiles = less memory and GPU work
   resolutionScale: number;    // render scale vs device pixels
   fxaa: boolean;
+  cloudRadiusM: number;       // clouds are drawn within this distance of the aircraft
+  cloudMax: number;           // hard cap on cloud sprites (iPad memory)
 }
 export const PRESETS: Record<PresetName, Preset> = {
-  low:    { label: 'Low',    tileCacheSize: 60,  maxScreenSpaceError: 6,   resolutionScale: 0.7, fxaa: false },
-  medium: { label: 'Medium', tileCacheSize: 150, maxScreenSpaceError: 3,   resolutionScale: 1,   fxaa: false },
-  high:   { label: 'High',   tileCacheSize: 400, maxScreenSpaceError: 1.5, resolutionScale: 1,   fxaa: true  },
+  low:    { label: 'Low',    tileCacheSize: 60,  maxScreenSpaceError: 6,   resolutionScale: 0.7, fxaa: false, cloudRadiusM: 7000, cloudMax: 30 },
+  medium: { label: 'Medium', tileCacheSize: 150, maxScreenSpaceError: 3,   resolutionScale: 1,   fxaa: false, cloudRadiusM: 12000, cloudMax: 80 },
+  high:   { label: 'High',   tileCacheSize: 400, maxScreenSpaceError: 1.5, resolutionScale: 1,   fxaa: true,  cloudRadiusM: 18000, cloudMax: 150 },
 };
 export const DEFAULT_PRESET: PresetName = 'medium';

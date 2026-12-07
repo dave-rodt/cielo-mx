@@ -50,12 +50,12 @@ describe('performance (estimated model, checked against published numbers)', () 
 });
 
 // Headless takeoff. Returns ground roll in meters until liftoff, or NaN.
-function takeoffRoll(fieldElevM: number, dT: number, massKg = 6291): number {
+function takeoffRoll(fieldElevM: number, dT: number, massKg = 6291, windN = 0): number {
   const cfg = { ...CJ3, massKg };
   const m = new FlightModel(cfg);
   m.place({ lat: 0, lon: 0, h: cfg.gear.cgHeightM - 0.02, psi: 0, mslOffset: fieldElevM, onGround: true, flapIdx: 1, throttle: 1 });
   m.throttle = 1;
-  const env = { groundH: 0, wind: [0, 0, 0] as [number, number, number], dT };
+  const env = { groundH: 0, wind: [windN, 0, 0] as [number, number, number], dT };
   const vr = stallIasKt(1, massKg) * 1.15 / 1.94384; // rotate at 1.15 Vs (estimated)
   let x = 0;
   for (let i = 0; i < 60 * 120; i++) {
@@ -74,6 +74,10 @@ describe('takeoff', () => {
     expect(sl).toBeGreaterThan(350); expect(sl).toBeLessThan(969);
   });
   it('MMMX roll is noticeably longer than sea level', () => { expect(mmmx).toBeGreaterThan(sl * 1.25); });
+  it('a 10 m/s headwind shortens the roll and a tailwind lengthens it', () => {
+    const calm = takeoffRoll(0, 0), head = takeoffRoll(0, 0, 6291, -10), tail = takeoffRoll(0, 0, 6291, 10);
+    expect(head).toBeLessThan(calm * 0.8); expect(tail).toBeGreaterThan(calm * 1.2);
+  });
   it('a hot day at MMMX is longer still', () => { expect(mmmxHot).toBeGreaterThan(mmmx * 1.05); });
 });
 
