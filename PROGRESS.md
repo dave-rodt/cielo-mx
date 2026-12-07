@@ -1,0 +1,35 @@
+# Progress
+
+## Current phase: 1 (in progress, waiting on user steps)
+
+### Done
+- Scaffold: Vite + TypeScript, CesiumJS 1.148.1, Vitest.
+- Airport data: 68 Mexican large and medium airports, 85 runways, built from OurAirports. All 12 required airports present. MMMX 2230 m, MMTO 2580 m match reality.
+- Globe: World Terrain + satellite imagery, airport labels, runway surfaces for the selected airport, spawn on runway or on 5 NM final (3 degree glide path), free camera (Cesium default, mouse and touch).
+- Presets Low/Medium/High (tile cache, screen-space error, resolution, FXAA) and an FPS + memory readout.
+- GitHub Pages deploy workflow. iPad dev link through `npm run tunnel`.
+- Smoke tests: geo math and airport data (4 passing).
+
+### Not verified yet
+- Nothing has been looked at in a real browser. Needs the user's Cesium ion token.
+- iPad and HD 530 PC fps and memory: not measured.
+
+### Next (user steps)
+1. Create Cesium ion token, run it on the Mac, then the iPad.
+2. Measure fps and memory, record below.
+
+## Decisions
+- Custom TypeScript flight model, not JSBSim (size, iPad memory, build complexity). Revisit in Phase 2 only if needed.
+- GitHub Pages hosting (public repo). Cloudflare only if a Phase 3 API needs the proxy.
+- iPad dev testing through Cloudflare quick tunnel: real HTTPS certificate, no account.
+- Runway heading is computed from the two threshold coordinates. The dataset leaves some headings empty.
+- Safari has no JS memory API. Memory on the iPad is read with Safari Web Inspector from the Mac.
+- Token is read from a build variable or typed once into the page (localStorage).
+
+## Known issues
+- Preset values are first guesses. Tune after iPad measurements.
+
+## Measurements
+| Device | Preset | FPS | Memory | Date |
+|---|---|---|---|---|
+| (none yet) | | | | |

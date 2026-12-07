@@ -1,0 +1,102 @@
+import * as Cesium from 'cesium';
+import { AIRPORTS, type Airport, type Runway, type RunwayEnd } from '../data/airports';
+import { PRESETS, type PresetName } from '../core/presets';
+import { bearingDeg, destination } from './geo';
+
+const NM = 1852;
+
+export function createViewer(container: string): Cesium.Viewer {
+  const viewer = new Cesium.Viewer(container, {
+    terrain: Cesium.Terrain.fromWorldTerrain({}),       // Cesium World Terrain (needs ion token)
+    baseLayer: Cesium.ImageryLayer.fromWorldImagery({}), // satellite imagery via ion
+    baseLayerPicker: false, geocoder: false, homeButton: false, sceneModePicker: false, navigationHelpButton: false,
+    animation: false, timeline: false, fullscreenButton: false, infoBox: false, selectionIndicator: false,
+    requestRenderMode: false,
+  });
+  viewer.scene.globe.depthTestAgainstTerrain = true;
+  // Mexico overview.
+  viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(-101.5, 23.5, 3_500_000) });
+  addAirportLabels(viewer);
+  return viewer;
+}
+
+export function applyPreset(viewer: Cesium.Viewer, name: PresetName) {
+  const p = PRESETS[name];
+  viewer.scene.globe.tileCacheSize = p.tileCacheSize;
+  viewer.scene.globe.maximumScreenSpaceError = p.maxScreenSpaceError;
+  viewer.resolutionScale = p.resolutionScale;
+  viewer.scene.postProcessStages.fxaa.enabled = p.fxaa;
+}
+
+function addAirportLabels(viewer: Cesium.Viewer) {
+  for (const a of AIRPORTS) {
+    viewer.entities.add({
+      id: `apt-${a.icao}`,
+      position: Cesium.Cartesian3.fromDegrees(a.lon, a.lat, a.elevM + 30),
+      point: { pixelSize: 6, color: Cesium.Color.ORANGE, heightReference: Cesium.HeightReference.NONE,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 2_500_000) },
+      label: { text: `${a.icao}  ${a.city}`, font: '13px system-ui', fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK,
+        outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new Cesium.Cartesian2(10, -2),
+        horizontalOrigin: Cesium.HorizontalOrigin.LEFT, disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, a.type === 'large_airport' ? 2_500_000 : 500_000) },
+    });
+  }
+}
+
+// Runway surfaces are drawn only for the selected airport (keeps memory low).
+let runwayEntities: Cesium.Entity[] = [];
+export function showRunways(viewer: Cesium.Viewer, a: Airport) {
+  runwayEntities.forEach(e => viewer.entities.remove(e));
+  runwayEntities = [];
+  for (const r of a.runways) {
+    const [e0, e1] = r.ends;
+    const pts = Cesium.Cartesian3.fromDegreesArray([e0.lon, e0.lat, e1.lon, e1.lat]);
+    runwayEntities.push(viewer.entities.add({
+      corridor: { positions: pts, width: r.widthM || 45, material: Cesium.Color.fromCssColorString('#3b3f46'), cornerType: Cesium.CornerType.MITERED,
+        classificationType: Cesium.ClassificationType.TERRAIN },
+    }));
+    runwayEntities.push(viewer.entities.add({
+      polyline: { positions: pts, width: 2, material: Cesium.Color.WHITE, clampToGround: true },
+    }));
+    for (const e of r.ends) runwayEntities.push(viewer.entities.add({
+      position: Cesium.Cartesian3.fromDegrees(e.lon, e.lat, (e.elevM ?? a.elevM) + 8),
+      label: { text: e.id, font: 'bold 16px system-ui', fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 3,
+        style: Cesium.LabelStyle.FILL_AND_OUTLINE, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 20_000),
+        disableDepthTestDistance: Number.POSITIVE_INFINITY },
+    }));
+  }
+}
+
+// Runway heading is computed from the two threshold coordinates, not from the dataset's heading field,
+// because the dataset leaves some headings empty.
+function runwayHeading(r: Runway, end: RunwayEnd): number {
+  const other = r.ends[0] === end ? r.ends[1] : r.ends[0];
+  return bearingDeg(end.lat, end.lon, other.lat, other.lon);
+}
+
+async function groundHeight(viewer: Cesium.Viewer, lat: number, lon: number, fallback: number): Promise<number> {
+  try {
+    const [c] = await Cesium.sampleTerrainMostDetailed(viewer.terrainProvider, [Cesium.Cartographic.fromDegrees(lon, lat)]);
+    return c.height ?? fallback;
+  } catch { return fallback; }
+}
+
+export type SpawnKind = 'ground' | 'final';
+export async function spawn(viewer: Cesium.Viewer, a: Airport, r: Runway, end: RunwayEnd, kind: SpawnKind) {
+  const hdg = runwayHeading(r, end);
+  // Start on the usable threshold: displaced threshold moves the landing point down the runway.
+  const [tLat, tLon] = end.displacedM ? destination(end.lat, end.lon, hdg, end.displacedM) : [end.lat, end.lon];
+  const h = await groundHeight(viewer, tLat, tLon, end.elevM ?? a.elevM);
+  let lat = tLat, lon = tLon, alt: number, pitch: number;
+  if (kind === 'ground') { alt = h + 3; pitch = -2; }
+  else {
+    [lat, lon] = destination(tLat, tLon, (hdg + 180) % 360, 5 * NM);
+    alt = h + 5 * NM * Math.tan(3 * Math.PI / 180) + 15; // 3 degree glide path, 15 m threshold crossing height
+    pitch = -3;
+  }
+  viewer.camera.setView({
+    destination: Cesium.Cartesian3.fromDegrees(lon, lat, alt),
+    orientation: { heading: Cesium.Math.toRadians(hdg), pitch: Cesium.Math.toRadians(pitch), roll: 0 },
+  });
+  return { heading: hdg, groundHeightM: h };
+}

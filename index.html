@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>Cielo MX</title>
+  <style>
+    html, body, #globe { margin: 0; height: 100%; width: 100%; overflow: hidden; background: #000; font: 14px system-ui, sans-serif; }
+    #panel { position: fixed; top: max(8px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); z-index: 5;
+      background: rgba(10,14,20,.82); color: #eee; padding: 10px; border-radius: 10px; width: 250px; }
+    #panel label { display: block; margin: 6px 0 2px; font-size: 12px; opacity: .8; }
+    #panel select, #panel button { width: 100%; font-size: 16px; padding: 8px; border-radius: 6px; border: 0; margin-top: 2px; }
+    #panel button { background: #2b7de9; color: #fff; }
+    #panel button.alt { background: #3a4656; }
+    #stats { margin-top: 8px; font: 12px ui-monospace, monospace; white-space: pre; opacity: .9; }
+    #notice { position: fixed; inset: 0; z-index: 10; display: none; background: rgba(0,0,0,.88); color: #eee;
+      align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
+    #notice div { max-width: 460px; } #notice input { width: 100%; font-size: 16px; padding: 8px; margin: 8px 0; box-sizing: border-box; }
+    #notice button { font-size: 16px; padding: 8px 16px; }
+  </style>
+</head>
+<body>
+  <div id="globe"></div>
+  <div id="panel">
+    <strong>Cielo MX</strong>
+    <label>Airport</label><select id="airport"></select>
+    <label>Runway</label><select id="runway"></select>
+    <button id="spawnGround">Spawn on runway</button>
+    <button id="spawnAir" class="alt">Spawn on 5 NM final</button>
+    <label>Quality</label><select id="preset"></select>
+    <div id="stats"></div>
+  </div>
+  <div id="notice"><div>
+    <h3>Cesium ion token needed</h3>
+    <p>Create a free account at <b>ion.cesium.com</b>, open "Access Tokens", copy the default token and paste it here.
+    It is stored only in this browser.</p>
+    <input id="token" placeholder="Paste token" autocomplete="off" />
+    <button id="saveToken">Save and load</button>
+  </div></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
