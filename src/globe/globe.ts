@@ -74,9 +74,12 @@ function runwayHeading(r: Runway, end: RunwayEnd): number {
   return bearingDeg(end.lat, end.lon, other.lat, other.lon);
 }
 
+// Terrain height lookup can take seconds on a cold start, so it must never block the spawn.
 async function groundHeight(viewer: Cesium.Viewer, lat: number, lon: number, fallback: number): Promise<number> {
+  const tp = viewer.scene.terrainProvider;
+  if (tp instanceof Cesium.EllipsoidTerrainProvider) return fallback; // World Terrain not ready yet
   try {
-    const [c] = await Cesium.sampleTerrainMostDetailed(viewer.terrainProvider, [Cesium.Cartographic.fromDegrees(lon, lat)]);
+    const [c] = await Cesium.sampleTerrainMostDetailed(tp, [Cesium.Cartographic.fromDegrees(lon, lat)]);
     return c.height ?? fallback;
   } catch { return fallback; }
 }
@@ -86,17 +89,23 @@ export async function spawn(viewer: Cesium.Viewer, a: Airport, r: Runway, end: R
   const hdg = runwayHeading(r, end);
   // Start on the usable threshold: displaced threshold moves the landing point down the runway.
   const [tLat, tLon] = end.displacedM ? destination(end.lat, end.lon, hdg, end.displacedM) : [end.lat, end.lon];
-  const h = await groundHeight(viewer, tLat, tLon, end.elevM ?? a.elevM);
-  let lat = tLat, lon = tLon, alt: number, pitch: number;
-  if (kind === 'ground') { alt = h + 3; pitch = -2; }
+  let lat = tLat, lon = tLon, up: number, pitch: number;
+  if (kind === 'ground') { up = 3; pitch = -2; }
   else {
     [lat, lon] = destination(tLat, tLon, (hdg + 180) % 360, 5 * NM);
-    alt = h + 5 * NM * Math.tan(3 * Math.PI / 180) + 15; // 3 degree glide path, 15 m threshold crossing height
+    up = 5 * NM * Math.tan(3 * Math.PI / 180) + 15; // 3 degree glide path, 15 m threshold crossing height
     pitch = -3;
   }
-  viewer.camera.setView({
-    destination: Cesium.Cartesian3.fromDegrees(lon, lat, alt),
+  const place = (groundM: number) => viewer.camera.setView({
+    destination: Cesium.Cartesian3.fromDegrees(lon, lat, groundM + up),
     orientation: { heading: Cesium.Math.toRadians(hdg), pitch: Cesium.Math.toRadians(pitch), roll: 0 },
   });
+  // 1. Move at once using the dataset elevation (instant, within a few metres).
+  const datasetM = end.elevM ?? a.elevM;
+  place(datasetM);
+  // 2. Refine with real terrain height when it arrives, unless the user already moved the camera.
+  const before = viewer.camera.position.clone();
+  const h = await groundHeight(viewer, tLat, tLon, datasetM);
+  if (Cesium.Cartesian3.equalsEpsilon(before, viewer.camera.position, 0, 1) && h !== datasetM) place(h);
   return { heading: hdg, groundHeightM: h };
 }
