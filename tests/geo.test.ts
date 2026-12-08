@@ -43,3 +43,16 @@ describe('bodyFrame', () => {
     expect(f.matrix[1]).toBeCloseTo(f.ex.y, 12);  // column-major: element 1 is the x axis' y
   });
 });
+
+import { sunsetSolarHour } from '../src/globe/geo';
+describe('sunsetSolarHour', () => {
+  it('is 18:00 on the equator and near 18:00 at the equinox', () => {
+    expect(sunsetSolarHour(0, new Date('2026-06-21T12:00Z'))).toBeCloseTo(18, 5);
+    expect(sunsetSolarHour(19.4, new Date('2026-03-20T12:00Z'))).toBeCloseTo(18, 0);
+  });
+  it('is earlier in December and later in June at Mexico City', () => {
+    const dec = sunsetSolarHour(19.4, new Date('2026-12-21T12:00Z')), jun = sunsetSolarHour(19.4, new Date('2026-06-21T12:00Z'));
+    expect(dec).toBeGreaterThan(17.3); expect(dec).toBeLessThan(17.6); // about 17:26 solar
+    expect(jun).toBeGreaterThan(18.4); expect(jun).toBeLessThan(18.7);
+  });
+});

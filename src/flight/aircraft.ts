@@ -20,6 +20,8 @@ export interface Shape {
 
 export interface AircraftConfig {
   id: string; name: string; short: string;
+  // Hangar card: role line and a few figures, all from the VERIFIED sources cited above each aircraft.
+  card: { role: string; stats: [string, string][] };
   prop?: PropConfig;   // propeller aircraft; without it the jet thrust fields below are used
   vappKt: number;      // approach speed used for the 'Spawn on final' start (ESTIMATED unless cited)
   cylinders?: number;  // piston engine cylinders, for the engine sound
@@ -62,6 +64,7 @@ const HP = 745.7;
 //   thrust lapse, control rates, gear geometry (wheelbase about 12.6 m), heights.
 export const A320: AircraftConfig = {
   id: 'a320', name: 'Airbus A320neo (generic)', short: 'A320neo', autopilot: true, vappKt: 135,
+  card: { role: 'Twin-jet airliner', stats: [['Max Mach', '0.82'], ['Max altitude', '39,100 ft'], ['Wingspan', '35.8 m']] },
   view: { eye: [37.57 / 2 - 2.41, -0.53, 3.2 - 4.56], chase: [-70, 0, -16] },
   shape: { len: 37.57, r: 1.98, span: 35.8, chord: 3.6, sweepDeg: 25, wingX: -1.5, wingZ: 1.0, engines: 'wing', tTail: false, finH: 5.5, accent: '#6c2d91', body: '#f4f4f6' },
   massKg: 66000, wingAreaM2: 122.6, wingspanM: 35.8, wingZ: 1.9,
@@ -101,6 +104,7 @@ export const A320: AircraftConfig = {
 const C172_REST = Math.atan2(1.151 - 1.024, 1.179 + 0.463); // nose wheel contact is 12.7 cm lower than the mains: about 4.4 degrees nose up
 export const C172: AircraftConfig = {
   id: 'c172', name: 'Cessna 172P Skyhawk', short: 'C172P', autopilot: true, vappKt: 65, cylinders: 4,
+  card: { role: 'Four-seat trainer', stats: [['Top speed', '123 kt'], ['Climb', '700 ft/min'], ['Ceiling', '13,000 ft']] },
   prop: { powerW: 160 * HP, sigmaCrit: 1, diaM: 75 * 0.0254, eff: 0.59 },
   view: { eye: [-0.231, -0.21, -0.546], chase: [-13, 0, -3.2] },
   shape: { len: 8.2, r: 0.6, span: 11.0, chord: 1.5, sweepDeg: 0, wingX: -0.5, wingZ: -0.75, engines: 'nose', tTail: false, finH: 1.5, accent: '#1d3f8a' },
@@ -141,6 +145,7 @@ const P51_MAIN = p51Body(75.25, 72, -85), P51_TAIL = p51Body(270.2, 0, -37.5);
 const P51_REST = Math.atan2(P51_MAIN[2] - P51_TAIL[2], P51_MAIN[0] - P51_TAIL[0]); // three-point attitude, about 13.7 degrees
 export const P51: AircraftConfig = {
   id: 'p51', name: 'North American P-51D Mustang', short: 'P-51D', autopilot: false, vappKt: 105, cylinders: 12,
+  card: { role: 'WWII fighter', stats: [['Top speed', '384 kt'], ['Climb', '3,410 ft/min'], ['Power', '1,490 hp']] },
   prop: { powerW: 1490 * HP, sigmaCrit: 0.448, diaM: (11 + 2 / 12) * FT, eff: 0.8 },
   view: { eye: [P51_CG[0] - 3.28972, 0, P51_CG[1] - 0.675], chase: [-20, 0, -5] },
   model: { url: 'models/p51d.glb', cg: P51_CG, interior: true, hideInside: ['PropellerDisk'] },

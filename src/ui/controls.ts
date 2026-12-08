@@ -17,7 +17,7 @@ export const DEFAULT_KEYS: Record<Binding, string> = {
 export const BINDING_LABELS: Record<Binding, string> = {
   pitchDown: 'Nose down', pitchUp: 'Nose up (pull)', rollLeft: 'Roll left', rollRight: 'Roll right', yawLeft: 'Rudder left', yawRight: 'Rudder right',
   throttleUp: 'Throttle up', throttleDown: 'Throttle down', brake: 'Brakes (hold)', gear: 'Gear', flapsDown: 'Flaps down', flapsUp: 'Flaps up',
-  camera: 'Change camera', pause: 'Pause', restart: 'Restart', trim: 'Auto-trim and bank assist', exit: 'Free camera (leave the aircraft)', mute: 'Sound on/off', menu: 'Menu show/hide',
+  camera: 'Change camera', pause: 'Pause', restart: 'Restart', trim: 'Auto-trim and bank assist', exit: 'Pause menu', mute: 'Sound on/off', menu: 'Menu show/hide',
   ap: 'Autopilot on/off', hdgLeft: 'Autopilot heading -5°', hdgRight: 'Autopilot heading +5°', altDown: 'Autopilot altitude -500 ft', altUp: 'Autopilot altitude +500 ft',
   spdDown: 'Autopilot speed -5 kt', spdUp: 'Autopilot speed +5 kt',
 };
@@ -43,6 +43,7 @@ export class Controls {
   axes: AxisMap = load('axes', DEFAULT_AXES);
   padName = '';
   capture: ((code: string) => void) | null = null; // the key binding screen grabs the next key press
+  menuOpen = false; // a game screen is up: only the exit action (Escape) works, so keys cannot spawn or move the camera behind it
   private down = new Set<string>();
   private ax = { elev: 0, ail: 0, rud: 0 };
   private stick = { x: 0, y: 0 };
@@ -69,7 +70,7 @@ export class Controls {
     if (down) this.down.add(e.code); else this.down.delete(e.code);
     if (/^(Arrow|Space)/.test(e.code)) e.preventDefault();
     if (!down || e.repeat) return;
-    for (const [b, code] of Object.entries(this.keys)) if (code === e.code && b in BINDING_LABELS && this.isAction(b)) this.actions[b as Action]?.();
+    for (const [b, code] of Object.entries(this.keys)) if (code === e.code && b in BINDING_LABELS && this.isAction(b) && (!this.menuOpen || b === 'exit')) this.actions[b as Action]?.();
   }
   private isAction(b: string) { return !['pitchDown', 'pitchUp', 'rollLeft', 'rollRight', 'yawLeft', 'yawRight', 'throttleUp', 'throttleDown', 'brake'].includes(b); }
 
@@ -114,7 +115,7 @@ export class Controls {
         padBrake = (g.buttons[6]?.value ?? 0) > 0.3;
         for (const [i, a] of PAD_BUTTONS) {
           const p = !!g.buttons[i]?.pressed;
-          if (p && !this.padPrev[i]) this.actions[a]?.();
+          if (p && !this.padPrev[i] && (!this.menuOpen || a === 'exit')) this.actions[a]?.();
           this.padPrev[i] = p;
         }
       }

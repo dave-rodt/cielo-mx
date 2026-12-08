@@ -22,3 +22,13 @@ export function distanceKm(lat1: number, lon1: number, lat2: number, lon2: numbe
   const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLon / 2) ** 2;
   return 2 * 6371.0088 * Math.asin(Math.sqrt(a));
 }
+
+// Sunset in local mean solar time (hours), for the time-of-day choices. Declination from the usual cosine approximation
+// (error under 2 degrees), no refraction or equation of time: good to about 15 minutes, enough for "golden hour" and "night".
+// https://en.wikipedia.org/wiki/Sunrise_equation
+export function sunsetSolarHour(latDeg: number, date: Date): number {
+  const doy = (Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) - Date.UTC(date.getUTCFullYear(), 0, 0)) / 86_400_000;
+  const decl = -23.44 * Math.cos(2 * Math.PI / 365 * (doy + 10)) * Math.PI / 180;
+  const c = -Math.tan(latDeg * Math.PI / 180) * Math.tan(decl);
+  return 12 + Math.acos(Math.max(-1, Math.min(1, c))) * 12 / Math.PI;
+}

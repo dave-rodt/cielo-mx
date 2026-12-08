@@ -17,4 +17,5 @@ Changes from upstream:
 - `Models/fuselage.png`: the registration 4X-CHV is replaced by the made-up XB-CMX (2026-12-08).
 - `Models/tail.png`: the maker's logo and model name are painted out (2026-12-08).
 - `Models/panel.png`: the registration placard reads XB-CMX (2026-12-08).
+- `Models/wing.png`: the registration under both wings reads XB-CMX (2026-12-08).
 - In the converted file, geometry and textures are merged into one glTF file, and lights, glass, hotspots, the still propeller and the radio digit strips are left out (see `scripts/fg/c172p.json`). Gauge needles, yoke, pedals, throttle, clock and control surfaces are separate nodes that the app moves.

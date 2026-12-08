@@ -74,7 +74,7 @@ export class Hud {
     this.set('THR', `${(m.throttle * 100).toFixed(0)}%`);
     this.set('FLAPS', m.cfg.flaps[m.flapIdx].label);
     this.set('GEAR', m.gearDown ? 'DOWN' : 'UP', m.gearDown ? 'ok' : '');
-    this.set('AOA', `${(v.alpha * DEG).toFixed(1)}°`);
+    this.set('AOA', v.ias * KT < 20 ? '--' : `${(v.alpha * DEG).toFixed(1)}°`); // below 20 kt the airflow angle means nothing (parked: any value)
     this.set('G', v.nz.toFixed(1));
     this.set('WIND', windFrom(v.windN, v.windE));
     this.set('QNH', String(Math.round(o.qnhHpa)));

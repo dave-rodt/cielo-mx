@@ -1,6 +1,28 @@
 # Progress
 
-## Current phase: Phases 5-7, most of Phase 8 and the C172 built and deployed (2026-12-08, commit 7c19665). Next: P-51D from FlightGear. Waiting for the user's Mac test, then the iPad check.
+## Current phase: polish. Phase A (game screens) built 2026-12-08. Next: Phase B (graphics: aircraft shadow, distance haze tinted to the sky, model lighting, visibility readout). P-51D, C172 extras and the city lights fix deployed (commit a5b228b).
+
+User decisions 2026-12-08: MSFS-like look (dark glass menus); the A320 hangar card may use a drawing until a real model exists; commit and push at the end of each phase once the checks pass.
+
+### Phase A: game screens (2026-12-08, built)
+- Home screen over a slow camera circle around the Valley of Mexico: Free Flight, Fly Alongside, Logbook, Settings. Airport labels hide behind it.
+- Free Flight setup: aircraft card (opens the hangar), airport search (ignores accents: "cancun" finds Cancún), runway, start (runway or 5 NM final), time of day (Now, Morning 08:30, Noon 12:30, Golden hour = 45 min before sunset, Night = 2.5 h after sunset; sunset from the usual declination formula, about 15 min accuracy), weather (Live, or made-up presets Clear, Scattered, Low overcast, Windy, applied as Manual weather), live traffic on or off. The camera flies to the chosen airport.
+- Hangar: one card per aircraft with a picture and three figures from the cited sources. C172 and P-51D pictures are renders of the real 3D models in the sim (headless, 3x size, scaled down). The A320 picture is a drawing in the app's own made-up "Cielo MX" livery (`scripts/a320-card.py`).
+- Loading screen with the aircraft picture, the flight, progress from Cesium's tile queue (waits until the ground has loaded, at most 15 s), a tip, then a fade into the flight. The flight stays paused until then.
+- Pause menu (Esc or the ☰ button): Resume, Restart flight, Change flight, Options (the old panel as a sheet, all tabs), Main menu. Escape now opens this menu (it used to leave the aircraft for a free camera). While a game screen is up, flight keys do nothing.
+- The old panel, its form fields and the in-flight button bar use the same dark style. H still opens the old panel in flight.
+- The C172's wing undersides also carried the real registration 4X-CHV; both now read XB-CMX.
+- HUD: AOA shows -- below 20 kt (parked it showed random values like -166°).
+- Checked headless on Mac (1440x900) and iPad (1180x820, touch) sizes: every screen, Escape and back buttons, R does not spawn behind the home screen, search, runway chips, hangar pick, conditions applied, loading to flight, pause, options, main menu, settings; the production build serves the pictures under /cielo-mx/. Not seen with real terrain (needs the token).
+
+### Test steps for Phase A (Mac, then iPad)
+1. Open the site: the home screen shows over Mexico (with real terrain: the valley and the volcanoes turning slowly).
+2. Free Flight: type "cancun" in the search, pick MMUN, pick a runway, Golden hour, Scattered. The camera flies to Cancún. Change: the hangar shows three planes; pick the P-51D.
+3. FLY: the loading screen shows the P-51D and Cancún, then fades into the flight on the runway.
+4. Esc (iPad: ☰ top left): pause menu. Options shows the panel; Done closes it. Main menu returns home.
+5. Home, Settings: the settings sheet; Done closes it. Home, Logbook: your flights.
+6. Home, Fly Alongside: type a flight number; once found, the menus close and you fly next to it.
+
 
 Testing decision: Mac only in Phases 2-5. One 10-minute iPad check after Phase 4. Full iPad and HD 530 PC tests before Phase 7 is signed off. Tilt-to-steer and look-by-moving stay untested until an iPad check.
 Control decision: iPad uses tilt-to-steer. Bluetooth controller through the Gamepad API.

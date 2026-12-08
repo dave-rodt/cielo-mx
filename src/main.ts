@@ -22,6 +22,7 @@ import { Alongside, type Slot } from './alongside/alongside';
 import { callsignsFor, parseSeat, parseShareLink, shareLinkFor } from './alongside/link';
 import { addLog, renderLog } from './ui/logbook';
 import { renderBindings } from './ui/settings';
+import { Menu } from './ui/menu';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -246,7 +247,7 @@ function start() {
     $('alSummary').textContent = s ? `Arrived: ${s.callsign}, ${s.route}\n${s.minutes} min alongside, max ${s.maxAltFt.toLocaleString('en-US')} ft\nTurbulence: ${s.worstTurb} (estimated)\nIn position ${s.inSlotPct}% of the time` : '';
     if (s && !along.logged) { along.logged = true; addLog({ date: new Date().toISOString().slice(0, 16).replace('T', ' '), aircraft: sim.cfg.short, from: s.route.split(' → ')[0] ?? '', to: s.route.split(' → ')[1] ?? '', minutes: s.minutes, maxAltFt: s.maxAltFt, result: `Flew alongside ${s.callsign}, in position ${s.inSlotPct}%, turbulence ${s.worstTurb}` }); }
   };
-  along.onChange = renderAlong;
+  along.onChange = () => { renderAlong(); if (along.state === 'flying') menu.alongStarted(); };
   setInterval(() => { if (along.state === 'flying' || along.state === 'waiting') renderAlong(); }, 1000);
   const startAlong = (callsigns: string[], seatText: string, known?: import('./traffic/normalize').Aircraft) => {
     sound.unlock(); along.logged = false;
@@ -281,8 +282,16 @@ function start() {
     try { await navigator.clipboard.writeText(url); $('lnOut').textContent = 'Copied:\n' + url; } catch { $('lnOut').textContent = url; }
   };
   $('tfcAlong').onclick = () => { const h = traffic.selected; const t = h ? traffic.get(h) : null; if (!t?.ac.callsign) return; traffic.stopFollow(); alFlight.value = t.ac.callsign; startAlong([t.ac.callsign], alSeat.value, t.ac); };
-  // Opened from a share link: fill the form and start.
+  // Game screens (home, flight setup, hangar, loading, pause). Escape steps back through them, or pauses a flight.
+  const menu = new Menu({
+    viewer, aircraft: AIRCRAFT, airports: sorted, featured: REQUIRED,
+    fly: kind => go(kind), running: () => sim.running, paused: () => sim.paused, setPaused: p => { sim.paused = p; },
+    restart: () => void go(lastKind), stop: () => { along.stop(); sim.stop(); }, setMenuOpen: o => { controls.menuOpen = o; }, showTab,
+  });
+  controls.actions.exit = () => menu.escape();
+  // Opened from a share link: fill the form and start (no home screen). Otherwise the home screen.
   if (link) { alFlight.value = link.typed; alSeat.value = link.seat ? `${link.seat.row}${link.seat.letter}` : ''; startAlong(link.callsigns, alSeat.value); }
+  else menu.goHome();
 
   startStats($('stats'), viewer.scene, () => {
     const cam = viewer.camera, c = Cesium.Cartographic.fromCartesian(cam.position);
@@ -293,5 +302,5 @@ function start() {
       `alt ${c.height.toFixed(0)} m (ellipsoid), ${agl} m above ground\n` +
       `tiles ${viewer.scene.globe.tilesLoaded ? 'ready' : 'loading'}`;
   });
-  Object.assign(window, { viewer, sim, weather, fx, traffic, along }); // handy for console debugging and the headless smoke check
+  Object.assign(window, { viewer, sim, weather, fx, traffic, along, menu }); // handy for console debugging and the headless smoke check
 }

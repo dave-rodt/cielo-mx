@@ -112,12 +112,14 @@
     <strong>Cielo MX</strong>
     <div id="tabs"><button data-tab="fly" class="on">Fly</button><button data-tab="along">Alongside</button><button data-tab="set">Settings</button><button data-tab="log">Logbook</button></div>
     <section data-tab="fly">
+      <div id="flyPick">
       <label>Aircraft</label><select id="aircraft"></select>
       <label>Airport</label><select id="airport"></select>
       <label>Runway</label><select id="runway"></select>
       <button id="spawnGround">Spawn on runway</button>
       <button id="spawnAir" class="alt">Spawn on 5 NM final</button>
       <div id="status" style="min-height:16px;margin-top:6px;font-size:12px;color:#ffd166"></div>
+      </div>
       <label>Destination (optional)</label><select id="dest"><option value="">None</option></select>
       <label>Traffic</label>
       <select id="trafficMode"><option value="on">Live aircraft (adsb.lol)</option><option value="off">Off</option></select>
@@ -166,6 +168,7 @@
     <section data-tab="log" hidden><div id="logbook"></div></section>
     <div id="stats"></div>
     <div id="wx"></div>
+    <button id="sheetClose">Done</button>
     <div id="credits">Weather: aviationweather.gov and <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0). Map: © OpenStreetMap contributors. Sounds are synthesized.</div>
   </div>
   <div id="right">
