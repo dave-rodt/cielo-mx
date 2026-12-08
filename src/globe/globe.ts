@@ -103,6 +103,50 @@ export function setCityLightsSun(sunElevDeg: number) {
   if (nightLayer) nightLayer.alpha = nightAlpha;
 }
 
+// Sun glare (High only). Cesium's lens flare stage works only from space (its shader, Cesium issue #5932), so this is a small
+// stage of our own: a glow and three faint ghosts when the sun is on screen and not hidden. Hidden = the pixels at the sun's
+// position are dimmer than the sun disc (terrain, the aircraft or a cloud in front). The depth buffer cannot tell: with clouds
+// drawn it is filled over the sky too (seen headless). Strengths and sizes are taste values. Cesium's HDR mode washed the low-sun sky white and hid the sun disc, and its bloom added nothing the
+// light sprites' own glow does not already show, so both stay off.
+const GLARE = `
+uniform sampler2D colorTexture;
+uniform float strength;
+in vec2 v_textureCoordinates;
+float ghost(vec2 p, vec2 c, float r) { float d = length((p - c) * vec2(czm_viewport.z / czm_viewport.w, 1.0)); return smoothstep(r, r * 0.6, d); }
+void main() {
+  vec4 col = texture(colorTexture, v_textureCoordinates);
+  vec4 sunEC = czm_view * vec4(czm_sunPositionWC, 1.0);
+  vec2 sun = czm_eyeToWindowCoordinates(sunEC).xy / czm_viewport.zw;
+  if (sunEC.z > 0.0 || any(lessThan(sun, vec2(-0.05))) || any(greaterThan(sun, vec2(1.05)))) { out_FragColor = col; return; }
+  vec2 sc = clamp(sun, vec2(0.002), vec2(0.998));
+  float vis = 0.0;
+  for (int i = 0; i < 5; i++) {
+    vec2 o = sc + vec2(float(i - 2) * 0.004, float((i * 3) % 5 - 2) * 0.004);
+    vec3 c = texture(colorTexture, o).rgb;
+    vis += smoothstep(0.85, 0.97, dot(c, vec3(0.299, 0.587, 0.114))) * 0.2;
+  }
+  vec2 asp = vec2(czm_viewport.z / czm_viewport.w, 1.0);
+  float d = length((v_textureCoordinates - sun) * asp);
+  vec3 tint = vec3(1.0, 0.93, 0.8);
+  vec3 add = tint * (0.22 * exp(-d * 9.0) + 0.35 * exp(-d * 40.0));
+  vec2 axis = vec2(0.5) - sun;
+  add += vec3(0.6, 0.8, 1.0) * 0.05 * ghost(v_textureCoordinates, sun + axis * 0.7, 0.03);
+  add += vec3(1.0, 0.8, 0.5) * 0.04 * ghost(v_textureCoordinates, sun + axis * 1.3, 0.07);
+  add += vec3(0.7, 1.0, 0.8) * 0.03 * ghost(v_textureCoordinates, sun + axis * 1.7, 0.045);
+  out_FragColor = vec4(col.rgb + add * vis * strength, col.a);
+}`;
+let glare: Cesium.PostProcessStage | null = null, glareOn = false, lastSunDeg = 45;
+function setGlare(scene: Cesium.Scene, on: boolean) {
+  glareOn = on;
+  if (on && !glare) { glare = new Cesium.PostProcessStage({ fragmentShader: GLARE, uniforms: { strength: 1 } }); scene.postProcessStages.add(glare); }
+  setGlareSun(lastSunDeg);
+}
+// The glare fades in as the sun clears the horizon.
+export function setGlareSun(sunElevDeg: number) {
+  lastSunDeg = sunElevDeg;
+  if (glare) { glare.enabled = glareOn && sunElevDeg > -1; glare.uniforms.strength = Math.min(1, Math.max(0, (sunElevDeg + 1) / 4)); }
+}
+
 export function applyPreset(viewer: Cesium.Viewer, name: PresetName) {
   const p = PRESETS[name];
   setCityLights(viewer, p.cityLights);
@@ -117,6 +161,7 @@ export function applyPreset(viewer: Cesium.Viewer, name: PresetName) {
   viewer.shadows = p.shadows;
   const sm = viewer.scene.shadowMap; sm.maximumDistance = 600; sm.softShadows = true; sm.darkness = 0.5; // half the light in shade keeps the cockpit gauges readable (taste)
   fpsCap = p.fpsCap;
+  setGlare(viewer.scene, p.glare);
 }
 
 const airportEntities: { e: Cesium.Entity; large: boolean }[] = [];
