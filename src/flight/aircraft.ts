@@ -1,7 +1,8 @@
 import type { V3 } from './math';
 import type { ModelSpec } from '../globe/aircraftModel';
 
-export interface FlapSetting { label: string; dCl0: number; dClMax: number; dCd: number }
+// pos: flap and slat positions on the 3D model, as fractions of their full travel (A320 only).
+export interface FlapSetting { label: string; dCl0: number; dClMax: number; dCd: number; pos?: [number, number] }
 
 // Propeller engine. powerW: rated shaft power (all engines). sigmaCrit: air density ratio at the engine's critical altitude
 // (1 = no supercharger). diaM: propeller diameter. eff: propeller efficiency in flight.
@@ -59,29 +60,38 @@ const HP = 745.7;
 //   MLW up to 68,400 kg, MZFW 65,300 kg, VMO 350 kt / MMO 0.82, max operating altitude 39,100 ft (39,800 or 41,000 with mods),
 //   flap settings CONF 1+F, 2, 3, FULL.
 //   CFM LEAP-1A26 takeoff thrust 120.6 kN, EASA.E.110 issue 14, https://www.easa.europa.eu/en/downloads/20086/en
+// 3D model and cockpit: FlightGear A320-family (legoboyvdlp/A320-family, GPL-2.0, commit 26555dec), A320neo CFM, repainted
+//   in the made-up Cielo MX livery (scripts/a320-livery.py). Model frame: x aft, z up, meters, origin mid-fuselage. Measured
+//   on the model: main wheels 1.37 m forward of the origin, 3.87 m either side, bottoms 3.56 m below; nose wheel 13.55 m
+//   forward, 3.51 m below; wingtip (sharklet foot) 17.9 m out, 3.0 m aft, 1.04 m up; belly 1.4 m below at 11 m forward
+//   and 1.46 m below at 5 m aft. Pilot eye from A320-200-CFM-set.xml (Captain View): 16.193 m forward, 0.45 m left, 1.403 m up.
+//   Flap and slat angles per setting, and surface travel (ailerons 25, elevator 30 up / 15 down, rudder 25 degrees), from
+//   its flight controls, Systems/a320-fcs.xml (FULL: flaps 35 degrees on CFM engines, 40 on IAE).
 // ESTIMATED: wing area 122.6 m2 (the commonly quoted figure; not in the Airbus or EASA documents read), weight 66,000 kg,
 //   aero coefficients (clean and FULL CLmax chosen so the stall in FULL at 67,400 kg is about 107 kt = 131.5 / 1.23),
-//   thrust lapse, control rates, gear geometry (wheelbase about 12.6 m), heights.
+//   thrust lapse, control rates; the center of gravity, placed 1.6 m ahead of the main wheels.
+// Model frame to body frame: body = (-2.97 - x, y, -0.36 - z) m.
 export const A320: AircraftConfig = {
   id: 'a320', name: 'Airbus A320neo (generic)', short: 'A320neo', autopilot: true, vappKt: 135,
   card: { role: 'Twin-jet airliner', stats: [['Max Mach', '0.82'], ['Max altitude', '39,100 ft'], ['Wingspan', '35.8 m']] },
-  view: { eye: [37.57 / 2 - 2.41, -0.53, 3.2 - 4.56], chase: [-70, 0, -16] },
+  view: { eye: [13.22, -0.45, -1.76], chase: [-70, 0, -16] },
+  model: { url: 'models/a320neo.glb', cg: [-2.97, -0.36], interior: true, hideInside: ['Windsheild'] }, // the outer windshield is opaque
   shape: { len: 37.57, r: 1.98, span: 35.8, chord: 3.6, sweepDeg: 25, wingX: -1.5, wingZ: 1.0, engines: 'wing', tTail: false, finH: 5.5, accent: '#6c2d91', body: '#f4f4f6' },
   massKg: 66000, wingAreaM2: 122.6, wingspanM: 35.8, wingZ: 1.9,
   cl0: 0.25, clAlpha: 5.5, clMax: 1.45, cd0: 0.019, oswald: 0.8, cyBeta: 0.8,
   thrustN: 2 * 120600, thrustLapseExp: 0.75, thrustMach1: 1.0, thrustMach2: 0.45, idleFrac: 0.05, spoolTau: 2.5,
   flaps: [
     { label: '0', dCl0: 0, dClMax: 0, dCd: 0 },
-    { label: '1+F', dCl0: 0.3, dClMax: 0.6, dCd: 0.01 },
-    { label: '2', dCl0: 0.5, dClMax: 1.0, dCd: 0.025 },
-    { label: '3', dCl0: 0.65, dClMax: 1.2, dCd: 0.04 },
-    { label: 'FULL', dCl0: 0.85, dClMax: 1.45, dCd: 0.07 },
+    { label: '1+F', dCl0: 0.3, dClMax: 0.6, dCd: 0.01, pos: [10 / 40, 18 / 27] },
+    { label: '2', dCl0: 0.5, dClMax: 1.0, dCd: 0.025, pos: [15 / 40, 22 / 27] },
+    { label: '3', dCl0: 0.65, dClMax: 1.2, dCd: 0.04, pos: [20 / 40, 22 / 27] },
+    { label: 'FULL', dCl0: 0.85, dClMax: 1.45, dCd: 0.07, pos: [35 / 40, 1] },
   ],
   gearCd: 0.012, machCrit: 0.76, waveCoef: 40,
   vmoKt: 350, mmo: 0.82,
   nMax: 2.5, nMin: -1.0,
   ctrl: { alphaRange: 0.14, kAlpha: 2.2, pitchRate: 0.2, rollRate: 0.4, yawRate: 0.15, qRef: 0.5 * 1.225 * 75 * 75, groundPitchRate: 0.06, steerRate: 0.3 },
-  gear: { wheels: [[11.0, 0, 3.2], [-1.6, -3.8, 3.2], [-1.6, 3.8, 3.2]], belly: [[8, 0, 1.9], [-8, 0, 1.9]], tips: [[-6, -17.9, -0.3], [-6, 17.9, -0.3]], cgHeightM: 3.2 },
+  gear: { wheels: [[10.58, 0, 3.15], [-1.6, -3.87, 3.2], [-1.6, 3.87, 3.2]], belly: [[8, 0, 1.04], [-8, 0, 1.1]], tips: [[-6, -17.9, -1.4], [-6, 17.9, -1.4]], cgHeightM: 3.2 },
   limits: { hardLandingMps: 3.0, crashSinkMps: 4.6, tailStrikeRad: 11 * Math.PI / 180 },
   brakeMu: 0.4, rollMu: 0.02,
 };

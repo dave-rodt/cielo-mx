@@ -22,6 +22,7 @@
 | ICAO Annex 14 Vol I (9th ed., 2022) | Runway light spacing and colors | Facts, cited in src/globe/runway.ts | https://www.bazl.admin.ch/dam/en/sd-web/PzvzqQpFptul/an14_v1_cons.pdf |
 | NWS pressure altitude formula | QNH in air density, self-check | Facts, cited in src/flight/atmosphere.ts | https://www.weather.gov/media/epz/wxcalc/pressureAltitude.pdf |
 | FlightGear Cessna 172P 3D model (exterior and cockpit) | public/models/c172p.glb | GPL-2.0. Source files in third_party/flightgear/c172p/ | https://github.com/c172p-team/c172p, commit 66ae50bd (2026-11-24). Authors: David Megginson, Gilberto Agostinho, Wayne Bragg, Juan Vera del Campo and the c172p team (full list in third_party/flightgear/c172p/c172p-set.xml and Thanks) |
+| FlightGear A320neo 3D model (exterior and cockpit) | public/models/a320neo.glb; gear, eye, flap and surface angles in src/flight/aircraft.ts | GPL-2.0. Source files in third_party/flightgear/a320neo/ (fuselage and engine textures repainted) | https://github.com/legoboyvdlp/A320-family, commit 26555dec (2026-11-23). Authors: Josh Davidson, Jonathan Redpath, merspieler, Matthew Maring, Thorsten Herrmann, Semir Gebran (README.copyright.md) |
 | FlightGear P-51D Mustang 3D model (exterior and cockpit) | public/models/p51d.glb; CG, gear and eye points in src/flight/aircraft.ts | GPL-2.0. Source files in third_party/flightgear/p51d/ | https://github.com/zaretto/p51d, commit bf94556c (2018-04-15). Authors: Jim Wilson, Jon Berndt, Hal V. Engel, onox |
 
 ## GPL model files

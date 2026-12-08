@@ -76,6 +76,13 @@ export function gaugeValues(m: FlightModel, inp: ControlInput, apHdgRad: number 
     'surface-positions/elevator-pos-norm': -inp.elev,
     'surface-positions/rudder-pos-norm': inp.rud,
     'surface-positions/flap-pos-norm': m.flapIdx / Math.max(1, m.cfg.flaps.length - 1),
+    // A320 (FlightGear a320-fcs.xml): surfaces in degrees, flaps and slats as fractions of 40 and 27 degrees. Signs checked
+    // on the model: right roll puts the left aileron down and the right one up; pull raises the elevators; right pedal
+    // swings the rudder's trailing edge right.
+    'systems/fcs/aileron-l/final-deg': 25 * inp.ail, 'systems/fcs/aileron-r/final-deg': -25 * inp.ail,
+    'systems/fcs/elevator-l/final-deg': clamp(-30 * inp.elev, -30, 15), 'systems/fcs/elevator-r/final-deg': clamp(-30 * inp.elev, -30, 15),
+    'systems/fcs/rudder/final-deg': 25 * inp.rud,
+    'fdm/jsbsim/fcs/flap-pos-norm': m.cfg.flaps[m.flapIdx]?.pos?.[0] ?? 0, 'fdm/jsbsim/fcs/slat-pos-norm': m.cfg.flaps[m.flapIdx]?.pos?.[1] ?? 0,
   };
 }
 

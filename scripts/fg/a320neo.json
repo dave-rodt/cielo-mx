@@ -1,0 +1,53 @@
+{
+  "source": "https://github.com/legoboyvdlp/A320-family (GPL-2.0)",
+  "model": "Models/A320neo-CFM.xml",
+  "skipModels": [
+    "Effects/",
+    "Generic/",
+    "Services/",
+    "Autopush",
+    "groundservices",
+    "Lights/",
+    "Vehicle/"
+  ],
+  "skipObjects": [
+    "(?i)hotspot",
+    "(?i)blocker",
+    "^WingtipFence$",
+    "^navglass$",
+    "^Antenna1$",
+    "^hud(_2)?$",
+    "^hud_glass",
+    "^hud_box_grid$",
+    "^WindowGlass(Cpt|Fo)$",
+    "^Plane\\.053$"
+  ],
+  "animProps": [
+    "gear/gear[0]/position-norm",
+    "gear/gear[1]/position-norm",
+    "gear/gear[2]/position-norm",
+    "gear/inner-doors",
+    "systems/fcs/elevator-l/final-deg",
+    "systems/fcs/elevator-r/final-deg",
+    "systems/fcs/aileron-l/final-deg",
+    "systems/fcs/aileron-r/final-deg",
+    "systems/fcs/rudder/final-deg",
+    "fdm/jsbsim/fcs/slat-pos-norm",
+    "fdm/jsbsim/fcs/flap-pos-norm"
+  ],
+  "rename": {
+    "sim/multiplay/generic/float[4]": "systems/fcs/elevator-l/final-deg",
+    "sim/multiplay/generic/float[5]": "systems/fcs/elevator-r/final-deg",
+    "sim/multiplay/generic/float[6]": "systems/fcs/aileron-l/final-deg",
+    "sim/multiplay/generic/float[7]": "systems/fcs/aileron-r/final-deg",
+    "sim/multiplay/generic/float[8]": "systems/fcs/rudder/final-deg",
+    "sim/multiplay/generic/float[11]": "fdm/jsbsim/fcs/slat-pos-norm",
+    "sim/multiplay/generic/float[12]": "fdm/jsbsim/fcs/flap-pos-norm",
+    "systems/hydraulic/gear/door-nose": "gear/inner-doors",
+    "systems/hydraulic/gear/door-left": "gear/inner-doors",
+    "systems/hydraulic/gear/door-right": "gear/inner-doors"
+  },
+  "keepNodes": [
+    "^Windsheild$"
+  ]
+}

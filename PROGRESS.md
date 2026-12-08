@@ -1,13 +1,13 @@
 # Progress
 
-## Current phase: polish. Phase A (game screens, commit bcfaa39) and Phase B (graphics) built 2026-12-08. Next: Google Photorealistic 3D Tiles (needs the user's token in `.env` for testing). P-51D, C172 extras and the city lights fix deployed (commit a5b228b).
+## Current phase: polish. Phase A (game screens, bcfaa39), Phase B (graphics, 012ef9b) and Phase C (A320neo 3D model) built 2026-12-08. Next, in order: clouds, aircraft lights and tyre smoke, runway look, lighting finish (High), rain and snow; then Cesium OSM Buildings (needs the user's token in `.env` for testing). P-51D, C172 extras and the city lights fix deployed (commit a5b228b).
 
-User decisions 2026-12-08: MSFS-like look (dark glass menus); the A320 hangar card may use a drawing until a real model exists; commit and push at the end of each phase once the checks pass.
+User decisions 2026-12-08: MSFS-like look (dark glass menus); commit and push at the end of each phase once the checks pass. Visual plan approved the same day: A320 from FlightGear (or a model rebuilt from its files), better clouds, aircraft lights, natural runways, lighting finish, rain and snow; OSM Buildings once the token is in `.env`.
 
 ### Phase A: game screens (2026-12-08, built)
 - Home screen over a slow camera circle around the Valley of Mexico: Free Flight, Fly Alongside, Logbook, Settings. Airport labels hide behind it.
 - Free Flight setup: aircraft card (opens the hangar), airport search (ignores accents: "cancun" finds Cancún), runway, start (runway or 5 NM final), time of day (Now, Morning 08:30, Noon 12:30, Golden hour = 30 min before sunset (sun about 6 degrees up), Night = 2.5 h after sunset; sunset from the usual declination formula, about 15 min accuracy), weather (Live, or made-up presets Clear, Scattered, Low overcast, Windy, applied as Manual weather), live traffic on or off. The camera flies to the chosen airport.
-- Hangar: one card per aircraft with a picture and three figures from the cited sources. C172 and P-51D pictures are renders of the real 3D models in the sim (headless, 3x size, scaled down). The A320 picture is a drawing in the app's own made-up "Cielo MX" livery (`scripts/a320-card.py`).
+- Hangar: one card per aircraft with a picture and three figures from the cited sources. C172 and P-51D pictures are renders of the real 3D models in the sim (headless, 3x size, scaled down). The A320 picture is a render of its FlightGear model too.
 - Loading screen with the aircraft picture, the flight, progress from Cesium's tile queue (waits until the ground has loaded, at most 15 s), a tip, then a fade into the flight. The flight stays paused until then.
 - Pause menu (Esc or the ☰ button): Resume, Restart flight, Change flight, Options (the old panel as a sheet, all tabs), Main menu. Escape now opens this menu (it used to leave the aircraft for a free camera). While a game screen is up, flight keys do nothing.
 - The old panel, its form fields and the in-flight button bar use the same dark style. H still opens the old panel in flight.
@@ -21,6 +21,19 @@ User decisions 2026-12-08: MSFS-like look (dark glass menus); the A320 hangar ca
 - HUD: VIS readout (amber under 5 km; "10+ km" when the report says 10 km or more, or no report).
 - Model lighting: Cesium 1.148 already lights glTF models with a sky reflection map by default (DynamicEnvironmentMapManager), so nothing was added.
 - Cost: not measurable headless (the frame rate sits at the 60 Hz display limit with shadows on or off). Check the High preset on the PC.
+
+### Phase C: A320neo 3D model (2026-12-08, built)
+- Exterior and full cockpit from FlightGear's A320-family (GPL-2.0), the A320neo with CFM LEAP engines, converted with `scripts/fg2gltf.py` (`scripts/fg/a320neo.json`). 550k triangles, 5.8 MB (the cockpit is most of it). Replaces the placeholder of boxes and cylinders.
+- Repainted by `scripts/a320-livery.py` in the made-up Cielo MX livery (the upstream paint is green factory primer with the real registration N680AW): white fuselage, gray wings and belly, dark blue fin with a sun ring, "CIELO MX" titles, registration XA-CMX. The engine maker's badges are painted out. No real airline livery is used.
+- Moving parts: ailerons, elevators, rudder, flaps and slats at FlightGear's angles per setting (from its `Systems/a320-fcs.xml`), gear and gear doors. Directions checked on the model.
+- Gear, eye, belly and wingtip points re-measured on the model; the physics wheels now sit under the model's wheels. The pilot eye is FlightGear's captain view. Cockpit screens stay blank. The outer windshield hides from inside; the head-up display glass is left out.
+- The hangar card is now a render of this model (the drawing and its script are removed).
+- Fly Alongside still draws the followed flight as the simple placeholder: its real type is often not an A320.
+
+### Test steps for Phase C (Mac)
+1. Free Flight, hangar: the A320 card shows the white Cielo MX jet. Fly it at noon.
+2. Chase view: the jet sits on its wheels. Roll, pitch and yaw: ailerons, elevators and rudder move. Flaps (F/V keys) move flaps and slats. G: the gear folds up after takeoff.
+3. Cockpit view (C): the A320 flight deck, clear windshield. Check the frame rate here; if it stutters on the iPad, tell me.
 
 ### Test steps for Phase A (Mac, then iPad)
 1. Open the site: the home screen shows over Mexico (with real terrain: the valley and the volcanoes turning slowly).
@@ -39,7 +52,7 @@ Sounds: synthesized in code (Web Audio). FlightGear sounds not used (mixed licen
 ### Needs the user
 1. Done 2026-12-08: Worker deployed with `/traffic/callsign/{CALLSIGN}` (checked live: AMX563 answers 200). Without a key adsb.lol already answered 429 once (500 requests a day per IP; the Worker shares one Cloudflare IP pool).
 2. Done 2026-12-08: adsb.lol key set as the Worker secret ADSBLOL_KEY (portal: https://www.adsb.lol/portal; header x-api-key; source https://www.adsb.lol/docs/open-data/api/). Checked after: both traffic routes answer 200.
-3. A320neo exterior: the user downloads a CC BY glTF model from Sketchfab (account needed): dursoalfio's A320neo (50k triangles) or Kyaie's A320 (13k). I shrink it and wire it in. The C172 and P-51D come from FlightGear, so they need no download.
+3. Done 2026-12-08: A320neo model from FlightGear (no download needed).
 4. Done 2026-12-08: committed and pushed (7c19665); the site redeployed and serves the C172 model.
 5. City lights: in Cesium ion, Asset Depot, add "Earth at Night" (asset 3812) to My Assets, if it is not there already. Without it the layer fails quietly and the night stays dark.
 
