@@ -1,12 +1,12 @@
 # Progress
 
-## Current phase: polish. Phase A (game screens) built 2026-12-08. Next: Phase B (graphics: aircraft shadow, distance haze tinted to the sky, model lighting, visibility readout). P-51D, C172 extras and the city lights fix deployed (commit a5b228b).
+## Current phase: polish. Phase A (game screens, commit bcfaa39) and Phase B (graphics) built 2026-12-08. Next: Google Photorealistic 3D Tiles (needs the user's token in `.env` for testing). P-51D, C172 extras and the city lights fix deployed (commit a5b228b).
 
 User decisions 2026-12-08: MSFS-like look (dark glass menus); the A320 hangar card may use a drawing until a real model exists; commit and push at the end of each phase once the checks pass.
 
 ### Phase A: game screens (2026-12-08, built)
 - Home screen over a slow camera circle around the Valley of Mexico: Free Flight, Fly Alongside, Logbook, Settings. Airport labels hide behind it.
-- Free Flight setup: aircraft card (opens the hangar), airport search (ignores accents: "cancun" finds Cancún), runway, start (runway or 5 NM final), time of day (Now, Morning 08:30, Noon 12:30, Golden hour = 45 min before sunset, Night = 2.5 h after sunset; sunset from the usual declination formula, about 15 min accuracy), weather (Live, or made-up presets Clear, Scattered, Low overcast, Windy, applied as Manual weather), live traffic on or off. The camera flies to the chosen airport.
+- Free Flight setup: aircraft card (opens the hangar), airport search (ignores accents: "cancun" finds Cancún), runway, start (runway or 5 NM final), time of day (Now, Morning 08:30, Noon 12:30, Golden hour = 30 min before sunset (sun about 6 degrees up), Night = 2.5 h after sunset; sunset from the usual declination formula, about 15 min accuracy), weather (Live, or made-up presets Clear, Scattered, Low overcast, Windy, applied as Manual weather), live traffic on or off. The camera flies to the chosen airport.
 - Hangar: one card per aircraft with a picture and three figures from the cited sources. C172 and P-51D pictures are renders of the real 3D models in the sim (headless, 3x size, scaled down). The A320 picture is a drawing in the app's own made-up "Cielo MX" livery (`scripts/a320-card.py`).
 - Loading screen with the aircraft picture, the flight, progress from Cesium's tile queue (waits until the ground has loaded, at most 15 s), a tip, then a fade into the flight. The flight stays paused until then.
 - Pause menu (Esc or the ☰ button): Resume, Restart flight, Change flight, Options (the old panel as a sheet, all tabs), Main menu. Escape now opens this menu (it used to leave the aircraft for a free camera). While a game screen is up, flight keys do nothing.
@@ -15,6 +15,13 @@ User decisions 2026-12-08: MSFS-like look (dark glass menus); the A320 hangar ca
 - HUD: AOA shows -- below 20 kt (parked it showed random values like -166°).
 - Checked headless on Mac (1440x900) and iPad (1180x820, touch) sizes: every screen, Escape and back buttons, R does not spawn behind the home screen, search, runway chips, hangar pick, conditions applied, loading to flight, pause, options, main menu, settings; the production build serves the pictures under /cielo-mx/. Not seen with real terrain (needs the token).
 
+### Phase B: graphics (2026-12-08, built)
+- Sun shadows on High only (Cesium shadow map, 600 m reach, soft edges, shade keeps half the light so cockpit gauges stay readable). The aircraft shades itself and its cockpit, and throws its shadow on the ground. Limit: our drawn runways and markings are Cesium ground primitives, which cannot receive sun shadows, so the shadow shows on grass and terrain but not on the runway paint. Google 3D Tiles (next) would carry it, since their real runways are geometry that receives shadows. The A320 placeholder shapes now cast shadows too.
+- Haze color: gray in fog and mist, pale sky blue in clear air (3 km to 30 km visibility, log scale), warmer toward sunset, and it stays bright while the sun is above +4 degrees (it used to dim from +10 degrees, which left a gray band under the orange sky at golden hour). Taste values, matched by eye.
+- HUD: VIS readout (amber under 5 km; "10+ km" when the report says 10 km or more, or no report).
+- Model lighting: Cesium 1.148 already lights glTF models with a sky reflection map by default (DynamicEnvironmentMapManager), so nothing was added.
+- Cost: not measurable headless (the frame rate sits at the 60 Hz display limit with shadows on or off). Check the High preset on the PC.
+
 ### Test steps for Phase A (Mac, then iPad)
 1. Open the site: the home screen shows over Mexico (with real terrain: the valley and the volcanoes turning slowly).
 2. Free Flight: type "cancun" in the search, pick MMUN, pick a runway, Golden hour, Scattered. The camera flies to Cancún. Change: the hangar shows three planes; pick the P-51D.
@@ -22,6 +29,7 @@ User decisions 2026-12-08: MSFS-like look (dark glass menus); the A320 hangar ca
 4. Esc (iPad: ☰ top left): pause menu. Options shows the panel; Done closes it. Main menu returns home.
 5. Home, Settings: the settings sheet; Done closes it. Home, Logbook: your flights.
 6. Home, Fly Alongside: type a flight number; once found, the menus close and you fly next to it.
+7. Phase B: Settings, Quality High. Fly low over grass at noon: the plane's shadow follows on the ground. Cockpit: the roof shades the panel. Golden hour, Clear: distant haze warm, not gray. The HUD shows VIS.
 
 
 Testing decision: Mac only in Phases 2-5. One 10-minute iPad check after Phase 4. Full iPad and HD 530 PC tests before Phase 7 is signed off. Tilt-to-steer and look-by-moving stay untested until an iPad check.

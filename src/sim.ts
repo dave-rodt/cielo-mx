@@ -355,7 +355,7 @@ export class Sim {
     }
     else if (this.cam === 'tower') this.towerView();
     const msg = performance.now() < this.messageUntil ? this.message : '';
-    this.hud.update(m, { pfd: !inCockpit, cockpit: inCockpit, qnhHpa: this.cond?.qnhHpa ?? 1013.25, camera: this.cam, paused: this.paused, autoTrim: m.autoTrim, turb: this.turb, ap: this.ap, msg, extra: this.hudExtra });
+    this.hud.update(m, { pfd: !inCockpit, cockpit: inCockpit, qnhHpa: this.cond?.qnhHpa ?? 1013.25, visM: this.cond?.visM, camera: this.cam, paused: this.paused, autoTrim: m.autoTrim, turb: this.turb, ap: this.ap, msg, extra: this.hudExtra });
   }
 
   // Outside air temperature and local solar time (the same "local" as the time-of-day setting: UTC + longitude / 15 h).

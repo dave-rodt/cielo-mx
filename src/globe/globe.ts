@@ -111,6 +111,11 @@ export function applyPreset(viewer: Cesium.Viewer, name: PresetName) {
   viewer.resolutionScale = dynRes.base = dynRes.scale = p.resolutionScale; dynRes.lastChange = performance.now();
   viewer.scene.msaaSamples = p.msaa; // Cesium clamps this to what the GPU supports
   viewer.scene.globe.showWaterEffect = p.water;
+  // Sun shadows (https://cesium.com/learn/cesiumjs/ref-doc/ShadowMap.html). Only the aircraft casts them (its 3D model, or the placeholder
+  // shapes; other primitives are created without shadows); the ground receives them (Viewer terrainShadows default RECEIVE_ONLY). A 600 m reach keeps
+  // the 2048 px map sharp around the aircraft; the cascades split it by distance. Soft edges (more lookups) hide the stair steps.
+  viewer.shadows = p.shadows;
+  const sm = viewer.scene.shadowMap; sm.maximumDistance = 600; sm.softShadows = true; sm.darkness = 0.5; // half the light in shade keeps the cockpit gauges readable (taste)
   fpsCap = p.fpsCap;
 }
 

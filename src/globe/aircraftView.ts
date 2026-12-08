@@ -48,9 +48,9 @@ export class AircraftView {
     if (sh.engines === 'tail') for (const y of [-1, 1]) parts.push(cylX(L * 0.14, r * 0.45, r * 0.45, -L * 0.3, y * r * 1.5, -r * 0.1, dark));
     if (sh.engines === 'wing') for (const y of [-1, 1]) parts.push(cylX(L * 0.11, r * 0.5, r * 0.45, sh.wingX + sh.chord * 0.6, y * sh.span * 0.17, sh.wingZ + r * 0.45, dark));
     parts.forEach((p, i) => { p.id = i; this.colors.push(Color.fromBytes(...(p.attributes as { color: { value: Uint8Array } }).color.value)); });
-    this.airframe = new Primitive({ asynchronous: false, appearance: app(), geometryInstances: parts });
+    this.airframe = new Primitive({ asynchronous: false, appearance: app(), geometryInstances: parts, shadows: Cesium.ShadowMode.ENABLED }); // sun shadow on High
     const g = wheels.flatMap(([x, y, z]) => [wheel(x, y, z - 0.3), box(0.12, 0.12, Math.max(0.2, z - 0.3 - r * 0.5), x, y, (z - 0.3 + r * 0.5) / 2, dark)]);
-    this.gear = new Primitive({ asynchronous: false, appearance: app(), geometryInstances: g });
+    this.gear = new Primitive({ asynchronous: false, appearance: app(), geometryInstances: g, shadows: Cesium.ShadowMode.ENABLED });
     // Spinning propeller: a faint disc (see-through, so the view ahead stays clear from the cockpit).
     if (sh.engines === 'nose') this.prop = new Primitive({ asynchronous: false, appearance: new PerInstanceColorAppearance({ translucent: true, closed: true }),
       geometryInstances: cylX(0.04, r * 1.9, r * 1.9, L / 2 + 0.05, 0, 0, Color.fromCssColorString('#2a2e33').withAlpha(0.1), 64) });

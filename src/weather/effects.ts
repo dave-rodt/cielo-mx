@@ -12,8 +12,9 @@ const CELL_M = 2500, M_PER_DEG = 111320, COS_LAT = Math.cos(23 * Math.PI / 180);
 // Fraction of grid cells that hold a cloud. FEW = 1-2 oktas, SCT = 3-4, BKN = 5-7, OVC = 8.
 const COVERAGE: Record<CloudLayer['cover'], number> = { FEW: 0.18, SCT: 0.42, BKN: 0.72, OVC: 1, VV: 1 };
 
-// Fog brightness: 1 by day, dimming from +10 degrees sun elevation down to -6 degrees (end of civil twilight), 0.04 at night.
-const fogDaylight = (sunElevDeg: number) => Math.min(1, Math.max(0.04, 0.04 + (sunElevDeg + 6) / 16 * 0.96));
+// Fog brightness: 1 while the sun is above +4 degrees (the sky at the horizon stays bright until sunset), dimming down to
+// -6 degrees (end of civil twilight), 0.04 at night. Taste values, matched by eye to Cesium's sky.
+const fogDaylight = (sunElevDeg: number) => Math.min(1, Math.max(0.04, 0.04 + (sunElevDeg + 6) / 10 * 0.96));
 // Light on flat ground, as Cesium lights the terrain (GlobeFS.glsl with vertex normals: sun factor * 0.9 + 0.3, at most 1).
 // For surfaces Cesium does not light (runway paint), so they match the ground around them, day and night.
 export const groundLight = (sunElevDeg: number) => Math.min(1, Math.max(0, Math.sin(sunElevDeg * Math.PI / 180)) * 0.9 + 0.3);
@@ -24,7 +25,7 @@ export class WeatherFx {
   // fixed in the drifting frame, so the same cell always gives the same cloud.
   private drift = [{ e: 0, n: 0 }, { e: 0, n: 0 }, { e: 0, n: 0 }]; private drift0 = [{ e: 0, n: 0 }, { e: 0, n: 0 }, { e: 0, n: 0 }];
   private meta: { li: number; lat: number; lon: number; z: number }[] = []; private lastDriftAt = performance.now();
-  private invVis = 0; sunElevDeg = 45; private fogMat: Cesium.Material;
+  private invVis = 0; private visM = 40000; sunElevDeg = 45; private fogMat: Cesium.Material;
   private key = ''; private lastPos: [number, number] = [NaN, NaN];
   count = 0;
 
@@ -62,7 +63,7 @@ export class WeatherFx {
   // Fog is a low layer: full strength up to H above ground, then it fades over another H. Layer depth is an ESTIMATE:
   // 1,200 m for fog (under 2 km visibility), 2,000 m for mist, 3,000 m for haze. Visibility is clamped to 300 m .. 60 km.
   setFog(visM: number, aglM: number) {
-    const v = Math.min(60000, Math.max(300, visM));
+    const v = Math.min(60000, Math.max(300, visM)); this.visM = v;
     const H = v < 2000 ? 1200 : v < 5000 ? 2000 : 3000;
     const layer = Math.exp(-Math.max(0, (Number.isFinite(aglM) ? aglM : 0) - H) / H);
     this.invVis = FOG_GAIN * layer / v;
@@ -72,6 +73,7 @@ export class WeatherFx {
     if (at) { at.saturationShift = -0.8 * sky; at.brightnessShift = 0.1 * sky; }
     const f = this.viewer.scene.fog;
     f.enabled = true; f.renderable = false; f.heightFalloff = 0; f.heightScalar = 1;
+    this.tint();
   }
 
   // Runs every frame before Cesium updates its fog (used for tile culling only). Cesium multiplies density by
@@ -92,9 +94,18 @@ export class WeatherFx {
     const sun = Cesium.Cartesian3.normalize(Cesium.Matrix3.multiplyByVector(m, sunI, new Cesium.Cartesian3()), new Cesium.Cartesian3());
     const up = Cesium.Cartesian3.normalize(Cesium.Cartesian3.fromDegrees(lonDeg, latDeg, 0), new Cesium.Cartesian3());
     this.sunElevDeg = Math.asin(Math.max(-1, Math.min(1, Cesium.Cartesian3.dot(sun, up)))) * 180 / Math.PI;
-    // Daylight fog is light gray. It dims from +10 degrees down to -6 degrees (end of civil twilight) and stays dark at night.
-    const b = fogDaylight(this.sunElevDeg);
-    this.fogMat.uniforms.fogColor = new Cesium.Cartesian3(0.80 * b, 0.82 * b, 0.85 * b);
+    this.tint();
+  }
+
+  // Fog color. Thick fog and mist are light gray; in clear air distant ground fades to a pale sky blue (aerial perspective),
+  // from 3 km visibility (gray) to 30 km (blue) on a log scale. A low sun (below 12 degrees) warms it toward orange. It dims
+  // with the daylight (see fogDaylight). All colors are taste values, matched by
+  // eye to Cesium's sky near the horizon.
+  private tint() {
+    const c = Math.min(1, Math.max(0, Math.log10(this.visM / 3000)));
+    const w = Math.min(1, Math.max(0, (12 - this.sunElevDeg) / 12)), b = fogDaylight(this.sunElevDeg);
+    const mix = (gray: number, blue: number, warm: number) => Math.min(1, (gray + (blue - gray) * c) * (1 + (warm - 1) * w)) * b;
+    this.fogMat.uniforms.fogColor = new Cesium.Cartesian3(mix(0.80, 0.70, 1.3), mix(0.82, 0.80, 0.97), mix(0.85, 0.91, 0.68));
   }
 
   // Called about once a second: advance each layer's drift by the wind at its altitude, then move the sprites.

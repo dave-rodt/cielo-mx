@@ -55,7 +55,7 @@ export class Hud {
 
   private lastText = 0;
   // pfd = false hides the instrument display (the cockpit panel shows it instead). cockpit: the cockpit camera is on.
-  update(m: FlightModel, o: { qnhHpa: number; camera: string; paused: boolean; autoTrim: boolean; turb: TurbResult; ap: Autopilot; msg: string; extra?: () => string; pfd?: boolean; cockpit?: boolean }) {
+  update(m: FlightModel, o: { qnhHpa: number; visM?: number; camera: string; paused: boolean; autoTrim: boolean; turb: TurbResult; ap: Autopilot; msg: string; extra?: () => string; pfd?: boolean; cockpit?: boolean }) {
     const e = eulerFromQ(m.q), v = m.out, now = performance.now(), showPfd = o.pfd !== false;
     if (this.cv.hidden === showPfd) this.cv.hidden = !showPfd;
     if (this.el.classList.contains('ck') !== !!o.cockpit) this.el.classList.toggle('ck', !!o.cockpit); // cockpit: readouts move to the top
@@ -78,6 +78,8 @@ export class Hud {
     this.set('G', v.nz.toFixed(1));
     this.set('WIND', windFrom(v.windN, v.windE));
     this.set('QNH', String(Math.round(o.qnhHpa)));
+    // Visibility from the weather in use. 40 km stands for a report of 10 km or more (or no report), so it shows as 10+ km.
+    if (o.visM !== undefined) this.set('VIS', o.visM >= 40000 ? '10+ km' : o.visM >= 10000 ? `${Math.round(o.visM / 1000)} km` : `${(o.visM / 1000).toFixed(1)} km`, o.visM < 5000 ? 'warn' : '');
     this.set('TURB est.', o.turb.level.toUpperCase(), o.turb.level === 'none' ? '' : 'warn');
     this.set('TRIM', o.autoTrim ? 'ON' : 'OFF');
     this.set('CAM', o.camera.toUpperCase());

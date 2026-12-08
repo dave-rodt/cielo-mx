@@ -238,7 +238,7 @@ export class Menu {
     if (this.setup.time === 'now') tm.value = 'real';
     else {
       const sunset = sunsetSolarHour(a.lat, new Date());
-      const h = { morning: 8.5, noon: 12.5, golden: sunset - 0.75, night: sunset + 2.5 }[this.setup.time];
+      const h = { morning: 8.5, noon: 12.5, golden: sunset - 0.5, night: sunset + 2.5 }[this.setup.time];
       tm.value = 'custom'; setVal('hour', String(Math.round(h * 2) / 2)); fire('hour', 'input');
     }
     fire('timeMode');
