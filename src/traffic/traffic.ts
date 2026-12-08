@@ -4,6 +4,7 @@ import { predict, heightOf, alphaForAge, easeAngle, DROP_AFTER_S } from './motio
 import { iconFor, iconUrl, sizeFor } from './icons';
 import { PRESETS, type PresetName } from '../core/presets';
 import { destination, distanceKm } from '../globe/geo';
+import { beforeFrame } from '../globe/globe';
 
 // Live air traffic from the Worker (adsb.lol data). The Worker is used in dev too: its CORS rule allows localhost.
 const BASE: string = import.meta.env.VITE_WX_API || 'https://cielo-mx-wx.cielo-mx.workers.dev';
@@ -34,7 +35,7 @@ export class Traffic {
   constructor(private viewer: Cesium.Viewer) {
     this.bb = viewer.scene.primitives.add(new Cesium.BillboardCollection({ scene: viewer.scene }));
     this.lb = viewer.scene.primitives.add(new Cesium.LabelCollection({ scene: viewer.scene }));
-    viewer.scene.preRender.addEventListener(() => this.frame());
+    beforeFrame.addEventListener(() => this.frame()); // before Cesium points the Follow camera (see globe.ts)
     new Cesium.ScreenSpaceEventHandler(viewer.canvas).setInputAction((m: { position: Cesium.Cartesian2 }) => {
       const id = (viewer.scene.pick(m.position) as { id?: unknown } | undefined)?.id;
       if (typeof id === 'string' && this.tracks.has(id)) this.select(id);

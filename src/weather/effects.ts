@@ -12,6 +12,12 @@ const CELL_M = 2500, M_PER_DEG = 111320, COS_LAT = Math.cos(23 * Math.PI / 180);
 // Fraction of grid cells that hold a cloud. FEW = 1-2 oktas, SCT = 3-4, BKN = 5-7, OVC = 8.
 const COVERAGE: Record<CloudLayer['cover'], number> = { FEW: 0.18, SCT: 0.42, BKN: 0.72, OVC: 1, VV: 1 };
 
+// Fog brightness: 1 by day, dimming from +10 degrees sun elevation down to -6 degrees (end of civil twilight), 0.04 at night.
+const fogDaylight = (sunElevDeg: number) => Math.min(1, Math.max(0.04, 0.04 + (sunElevDeg + 6) / 16 * 0.96));
+// Light on flat ground, as Cesium lights the terrain (GlobeFS.glsl with vertex normals: sun factor * 0.9 + 0.3, at most 1).
+// For surfaces Cesium does not light (runway paint), so they match the ground around them, day and night.
+export const groundLight = (sunElevDeg: number) => Math.min(1, Math.max(0, Math.sin(sunElevDeg * Math.PI / 180)) * 0.9 + 0.3);
+
 export class WeatherFx {
   private clouds: Cesium.CloudCollection;
   // Clouds drift with the wind at their altitude. Each layer keeps the distance (m) it has drifted east and north; cloud cells are
@@ -87,7 +93,7 @@ export class WeatherFx {
     const up = Cesium.Cartesian3.normalize(Cesium.Cartesian3.fromDegrees(lonDeg, latDeg, 0), new Cesium.Cartesian3());
     this.sunElevDeg = Math.asin(Math.max(-1, Math.min(1, Cesium.Cartesian3.dot(sun, up)))) * 180 / Math.PI;
     // Daylight fog is light gray. It dims from +10 degrees down to -6 degrees (end of civil twilight) and stays dark at night.
-    const b = Math.min(1, Math.max(0.04, 0.04 + (this.sunElevDeg + 6) / 16 * 0.96));
+    const b = fogDaylight(this.sunElevDeg);
     this.fogMat.uniforms.fogColor = new Cesium.Cartesian3(0.80 * b, 0.82 * b, 0.85 * b);
   }
 

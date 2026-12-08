@@ -4,7 +4,7 @@ export interface FlapSetting { label: string; dCl0: number; dClMax: number; dCd:
 
 export interface AircraftConfig {
   id: string; name: string;
-  massKg: number; wingAreaM2: number; wingspanM: number;
+  massKg: number; wingAreaM2: number; wingspanM: number; wingZ: number; // wingZ: wing below the center of gravity (m, body z), for ground effect
   cl0: number; clAlpha: number; clMax: number; cd0: number; oswald: number; cyBeta: number;
   thrustN: number; thrustLapseExp: number; thrustMach1: number; thrustMach2: number; idleFrac: number; spoolTau: number;
   flaps: FlapSetting[]; gearCd: number; machCrit: number; waveCoef: number;
@@ -29,7 +29,7 @@ const LB = 0.45359237, FT2 = 0.09290304, FT = 0.3048, LBF = 4.4482216;
 export const CJ3: AircraftConfig = {
   id: 'cj3', name: 'Citation CJ3+ (generic light jet)',
   massKg: 5700,                       // ESTIMATED: empty 3,801 kg + crew, passengers, bags and about 1,400 kg fuel (12,566 lb). Fuel burn not modeled yet.
-  wingAreaM2: 294.1 * FT2, wingspanM: 53.3 * FT,
+  wingAreaM2: 294.1 * FT2, wingspanM: 53.3 * FT, wingZ: 0.55, // wingZ ESTIMATED (low wing)
   cl0: 0.2, clAlpha: 5.1, clMax: 1.5, cd0: 0.022, oswald: 0.8, cyBeta: 0.7,         // ESTIMATED
   thrustN: 2 * 2820 * LBF, thrustLapseExp: 0.45, thrustMach1: 1.2, thrustMach2: 0.5, idleFrac: 0.06, spoolTau: 1.8, // thrust = static * (1 - 1.2 M + 0.5 M^2) * sigma^0.45. ESTIMATED; tuned so cruise matches 415 kt max cruise and climb is about 3,500-4,500 fpm
   flaps: [

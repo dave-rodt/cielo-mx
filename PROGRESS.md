@@ -1,10 +1,27 @@
 # Progress
 
-## Current phase: 4 built, plus a smoothness and feel pass. Waiting for the user's Mac test, then the 10-minute iPad check.
+## Current phase: 4 built, plus a smoothness and feel pass and a feel and landing pass. Waiting for the user's Mac test, then the 10-minute iPad check.
 
 Testing decision: Mac only in Phases 2-5. One 10-minute iPad check after Phase 4. Full iPad and HD 530 PC tests before Phase 7 is signed off. Tilt-to-steer stays untested until an iPad check.
 Control decision: iPad uses tilt-to-steer. Bluetooth controller later.
 Sounds: synthesized in code (Web Audio), in Phase 5. FlightGear sounds not used (mixed licenses).
+
+## Planned: Phase 8, visual polish (user decision 2026-12-07: keep these as a separate phase)
+- Real instruments: speed and altitude tapes on the HUD canvas instead of the text block.
+- Night: runway lights; city lights (already agreed, after the iPad check).
+- Animated ocean (terrain water mask) on Medium/High.
+- Rebuild clouds at the edges only, if the slowest-frame readout shows a hitch every 1.5 km.
+- Cockpit head motion with G and look-around (overlaps Phase 6).
+- Open question for the user: a more real cockpit. No phase builds one: the brief asks only for a "HUD or simple 2D instrument panel" and lists study-level cockpits as a non-goal.
+
+## Feel and landing pass (2026-12-07): built, waiting for the user's Mac test
+- Orbit and Follow cameras no longer lag a frame: aircraft and traffic now move in `beforeFrame` (`src/globe/globe.ts`), before Cesium's clock tick points those cameras. Measured headless: orbit camera-to-jet distance was 49.46-49.77 m frame to frame, now constant.
+- Camera shake used a fixed 1/60 s step, so at the 30 fps cap it ran at half speed. Now uses the real frame time.
+- Stall buffet: fast camera shake from 85% of the stall angle of attack, full at the stall (a cue, strength is a taste value).
+- Ground effect: less induced drag within about one wingspan of the ground (Wieselsberger relation, matches the FAA handbook figures within 1.5 points; `groundEffect` in `src/flight/model.ts`). Lift increase not modeled. Wing height 0.55 m below the CG (estimated).
+- Screen wake lock while flying (Safari 16.4+; in home-screen apps reportedly only since iPadOS 18.4). Untested on the iPad.
+- Runway surface, markings and PAPI (`src/globe/runway.ts`), GENERIC: every runway gets ICAO-style markings (threshold stripes by width, designation with L/C/R, centerline, side stripes, aiming point, touchdown zone) at its real displaced threshold, and a 4-light PAPI on the left at 300 m set for 3 degrees, labeled "PAPI 3° (generic)". Real PAPI positions and angles are not in our data. Paint is dimmed like the lit ground at night. PAPI needs World Terrain heights, so it does not show without terrain. Seen in headless screenshots on an offline globe (markings correct); PAPI not yet seen.
+- Checks: 61 tests (adds ground effect, runway frame and layout, PAPI colors on, above and below the path).
 
 ## Smoothness and feel pass (2026-12-07): built, waiting for the user's Mac test
 Done (user asked for it between Phase 4 and Phase 5):

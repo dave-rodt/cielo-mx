@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { isa, densityAltitude } from '../src/flight/atmosphere';
-import { FlightModel, aero, type ControlInput } from '../src/flight/model';
+import { FlightModel, aero, groundEffect, type ControlInput } from '../src/flight/model';
 import { CJ3 } from '../src/flight/aircraft';
 import { eulerFromQ, qFromEuler, qNlerp, type Q } from '../src/flight/math';
 
@@ -74,6 +74,19 @@ function takeoffRoll(fieldElevM: number, dT: number, massKg = 6291, windN = 0): 
   }
   return NaN;
 }
+describe('ground effect', () => {
+  it('matches the FAA figures (47.6% less induced drag at 1/10 span, 23.5% at 1/4, about none at one span)', () => {
+    expect(groundEffect(1.0, 10)).toBeCloseTo(0.524, 1);
+    expect(groundEffect(2.5, 10)).toBeCloseTo(0.765, 1);
+    expect(groundEffect(10, 10)).toBeGreaterThan(0.98);
+    expect(groundEffect(-5, 10)).toBeGreaterThan(0); // below the ground (bad terrain data) stays sane
+  });
+  it('lowers drag near the runway, so a flare floats a little longer', () => {
+    const base = { rho: 1.225, a: 340, sigma: 1, V: 60, alpha: 0.12, beta: 0, flapIdx: 2, gearDown: true, thrustFrac: 0 };
+    expect(aero(CJ3, { ...base, ge: groundEffect(1.4, CJ3.wingspanM) }).D).toBeLessThan(aero(CJ3, base).D * 0.85);
+  });
+});
+
 describe('takeoff', () => {
   const sl = takeoffRoll(0, 0), mmmx = takeoffRoll(2230, 0), mmmxHot = takeoffRoll(2230, 15);
   it('sea level roll at max weight is shorter than the published 3,180 ft (969 m) field length', () => {

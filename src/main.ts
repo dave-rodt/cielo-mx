@@ -3,13 +3,13 @@ import 'cesium/Build/Cesium/Widgets/widgets.css';
 import { AIRPORTS, REQUIRED } from './data/airports';
 import { PRESETS, DEFAULT_PRESET, type PresetName } from './core/presets';
 import { startStats } from './core/stats';
-import { createViewer, applyPreset, showRunways, spawn } from './globe/globe';
+import { createViewer, applyPreset, showRunways, setRunwayDaylight, spawn } from './globe/globe';
 import { Sim } from './sim';
 import { Controls } from './ui/controls';
 import { Hud } from './ui/hud';
 import { mountTouchUI } from './ui/touch';
 import { Weather } from './weather/weather';
-import { WeatherFx } from './weather/effects';
+import { WeatherFx, groundLight } from './weather/effects';
 import { Traffic } from './traffic/traffic';
 import { Map2D } from './ui/map2d';
 import { eulerFromQ } from './flight/math';
@@ -102,7 +102,21 @@ function start() {
   };
   const showWx = () => { $('wx').textContent = weather.describe(); };
   weather.onChange = showWx; showWx();
+  // Keep the screen on while flying: the iPad otherwise dims and locks after a few minutes without a touch (formation flying,
+  // the 2-hour test). Screen Wake Lock API, Safari 16.4+; in home-screen apps reportedly only since iPadOS 18.4
+  // (https://bugs.webkit.org/show_bug.cgi?id=254545). The browser drops the lock when the page is hidden, so this re-asks.
+  // https://developer.mozilla.org/docs/Web/API/Screen_Wake_Lock_API
+  let wake: WakeLockSentinel | null = null, asking = false;
+  const keepAwake = () => {
+    if (!('wakeLock' in navigator)) return;
+    if (!sim.running) { void wake?.release(); return; }
+    if (wake || asking || document.hidden) return;
+    asking = true;
+    navigator.wakeLock.request('screen').then(l => { wake = l; l.addEventListener('release', () => { wake = null; }); })
+      .catch(() => { /* refused (for example low power mode): the screen may sleep as usual */ }).finally(() => { asking = false; });
+  };
   setInterval(() => {
+    keepAwake();
     // Position for weather: the aircraft when flying, otherwise the camera.
     let lat: number, lon: number;
     if (sim.running) { lat = sim.model.lat * 180 / Math.PI; lon = sim.model.lon * 180 / Math.PI; }
@@ -114,7 +128,7 @@ function start() {
     const cond = weather.conditions;
     const agl = sim.running ? sim.model.out.aglM : Cesium.Cartographic.fromCartesian(viewer.camera.position).height;
     fx.setFog(cond.visM, agl);
-    fx.setSun(clockFor(lon), lat, lon);
+    fx.setSun(clockFor(lon), lat, lon); setRunwayDaylight(groundLight(fx.sunElevDeg));
     fx.driftClouds(cond);
     fx.updateClouds(cond, lat, lon, sim.running ? sim.model.mslOffset : fxOffset, presetSel.value as PresetName);
   }, 1000);

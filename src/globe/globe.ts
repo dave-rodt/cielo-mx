@@ -2,6 +2,7 @@ import * as Cesium from 'cesium';
 import { AIRPORTS, type Airport, type Runway, type RunwayEnd } from '../data/airports';
 import { PRESETS, type PresetName } from '../core/presets';
 import { bearingDeg, destination } from './geo';
+import { RunwayView } from './runway';
 
 const NM = 1852;
 
@@ -27,13 +28,17 @@ export function createViewer(container: string): Cesium.Viewer {
 // can miss a refresh and wait for the next (a 50 ms frame). This loop draws on the first refresh that comes at least
 // (1/cap - 4 ms) after the last drawn frame: 30 fps is every 2nd refresh at 60 Hz and every 4th at 120 Hz.
 let fpsCap = 0;
+// Raised before each frame, before Cesium's clock tick. Code that moves things the camera follows must run here: Cesium points
+// the orbit and tracked-entity cameras during the clock tick (CesiumWidget._onTick), before scene.preUpdate, so moving the
+// aircraft in preUpdate left those cameras aiming at last frame's position.
+export const beforeFrame = new Cesium.Event<() => void>();
 function startRenderLoop(viewer: Cesium.Viewer) {
   let last = -1e9;
   const loop = (t: number) => {
     if (viewer.isDestroyed()) return;
     if (!fpsCap || t - last >= 1000 / fpsCap - 4) {
       last = t;
-      try { viewer.resize(); viewer.render(); }
+      try { beforeFrame.raiseEvent(); viewer.resize(); viewer.render(); }
       catch (e) { viewer.cesiumWidget.showErrorPanel('An error occurred while rendering. Rendering has stopped.', undefined, String((e as Error)?.stack ?? e)); return; }
     }
     requestAnimationFrame(loop);
@@ -65,29 +70,10 @@ function addAirportLabels(viewer: Cesium.Viewer) {
   }
 }
 
-// Runway surfaces are drawn only for the selected airport (keeps memory low).
-let runwayEntities: Cesium.Entity[] = [];
-export function showRunways(viewer: Cesium.Viewer, a: Airport) {
-  runwayEntities.forEach(e => viewer.entities.remove(e));
-  runwayEntities = [];
-  for (const r of a.runways) {
-    const [e0, e1] = r.ends;
-    const pts = Cesium.Cartesian3.fromDegreesArray([e0.lon, e0.lat, e1.lon, e1.lat]);
-    runwayEntities.push(viewer.entities.add({
-      corridor: { positions: pts, width: r.widthM || 45, material: Cesium.Color.fromCssColorString('#3b3f46'), cornerType: Cesium.CornerType.MITERED,
-        classificationType: Cesium.ClassificationType.TERRAIN },
-    }));
-    runwayEntities.push(viewer.entities.add({
-      polyline: { positions: pts, width: 2, material: Cesium.Color.WHITE, clampToGround: true },
-    }));
-    for (const e of r.ends) runwayEntities.push(viewer.entities.add({
-      position: Cesium.Cartesian3.fromDegrees(e.lon, e.lat, (e.elevM ?? a.elevM) + 8),
-      label: { text: e.id, font: 'bold 16px system-ui', fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 3,
-        style: Cesium.LabelStyle.FILL_AND_OUTLINE, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 20_000),
-        disableDepthTestDistance: Number.POSITIVE_INFINITY },
-    }));
-  }
-}
+// Runway surface, markings and PAPI are drawn only for the selected airport (keeps memory low). See runway.ts.
+let runways: RunwayView | null = null;
+export function showRunways(viewer: Cesium.Viewer, a: Airport) { runways?.destroy(); runways = new RunwayView(viewer, a); }
+export function setRunwayDaylight(b: number) { runways?.setDaylight(b); }
 
 // Runway heading is computed from the two threshold coordinates, not from the dataset's heading field,
 // because the dataset leaves some headings empty.

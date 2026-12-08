@@ -5,7 +5,7 @@ import { isa } from './flight/atmosphere';
 import { clamp, qNlerp, type Q } from './flight/math';
 import { windAt } from './weather/wind';
 import { AircraftView, bodyFrame } from './globe/aircraftView';
-import type { SpawnPose } from './globe/globe';
+import { beforeFrame, type SpawnPose } from './globe/globe';
 import type { Controls } from './ui/controls';
 import type { Hud } from './ui/hud';
 import type { Weather, Conditions } from './weather/weather';
@@ -40,12 +40,13 @@ export class Sim {
 
   private gusts = new Gusts();
   private shakeGen = new Gusts(Math.random, 0.15);
+  private buffetGen = new Gusts(Math.random, 0.04); // faster shake for the stall buffet
   turb: TurbResult = { edr: 0, level: 'none', parts: [], sigmaH: 0 };
   private relief = 0; private reliefAt = 0;
   private cond: Conditions | null = null;
 
   constructor(private viewer: Cesium.Viewer, private controls: Controls, private hud: Hud, private weather: Weather) {
-    viewer.scene.preUpdate.addEventListener(() => this.tick());
+    beforeFrame.addEventListener(() => this.tick());
     const a = controls.actions, m = this.model;
     a.gear = () => m.toggleGear();
     a.flapsDown = () => m.setFlaps(m.flapIdx + 1);
@@ -157,15 +158,21 @@ export class Sim {
     });
   }
 
-  // Camera shake from turbulence: small random rotation of the view. Calm air = none. Writes into scratch vectors.
+  // Camera shake from turbulence and from the stall buffet: small random rotation of the view. Calm air = none.
+  // The buffet is a warning cue (a real wing shakes as the airflow starts to separate). It starts at 85% of the stall angle
+  // of attack and is full at the stall; its strength is a taste value, not modeled aerodynamics. Writes into scratch vectors.
   private shakeView(dir: Cesium.Cartesian3, up: Cesium.Cartesian3, gain: number) {
-    const C = Cesium.Cartesian3, amp = clamp(this.turb.edr / 0.5, 0, 1.2) * (this.model.onGround ? 0.2 : 1) * gain;
-    if (amp < 0.01) return { dir, up };
-    const s = this.shakeGen.step(1 / 60, 1), A = 0.006 * amp; // up to about 0.35 degrees at severe
+    const C = Cesium.Cartesian3, m = this.model, o = m.out;
+    const turb = clamp(this.turb.edr / 0.5, 0, 1.2) * (m.onGround ? 0.2 : 1);
+    const buffet = m.onGround || o.aStall <= 0 ? 0 : clamp((o.alpha - 0.85 * o.aStall) / (0.15 * o.aStall), 0, 1);
+    if (turb + buffet < 0.01) return { dir, up };
+    const dt = this.paused ? 0 : this.frameDt, s = this.shakeGen.step(dt, 1), b = this.buffetGen.step(dt, 1);
+    const A = 0.006 * turb * gain, B = 0.003 * buffet * gain; // turbulence up to about 0.35 degrees at severe
+    const x = s[0] * A + b[0] * B, y = s[1] * A + b[1] * B, r = s[2] * A * 2 + b[2] * B;
     const right = C.cross(dir, up, sRight);
-    C.add(C.multiplyByScalar(right, s[0] * A, sTmp), C.multiplyByScalar(up, s[1] * A, sTmp2), sTmp);
+    C.add(C.multiplyByScalar(right, x, sTmp), C.multiplyByScalar(up, y, sTmp2), sTmp);
     const d = C.normalize(C.add(dir, sTmp, sOutDir), sOutDir);
-    const u = C.normalize(C.add(up, C.multiplyByScalar(right, s[2] * A * 2, sTmp), sTmp), sTmp);
+    const u = C.normalize(C.add(up, C.multiplyByScalar(right, r, sTmp), sTmp), sTmp);
     C.subtract(u, C.multiplyByScalar(d, C.dot(u, d), sTmp2), sOutUp);
     return { dir: d, up: C.normalize(sOutUp, sOutUp) };
   }

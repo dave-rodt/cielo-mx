@@ -7,7 +7,18 @@ const G = 9.80665, RE = 6378137, ALPHA_NEG = -0.25;
 export interface ControlInput { elev: number; ail: number; rud: number; throttle: number; brake: number } // elev +1 = pull (nose up)
 export interface Env { groundH: number; wind: V3; dT: number } // groundH = terrain height under the aircraft (ellipsoid m), NaN if unknown
 
-export interface AeroIn { rho: number; a: number; sigma: number; V: number; alpha: number; beta: number; flapIdx: number; gearDown: boolean; thrustFrac: number }
+export interface AeroIn { rho: number; a: number; sigma: number; V: number; alpha: number; beta: number; flapIdx: number; gearDown: boolean; thrustFrac: number;
+  ge?: number } // ground effect: induced drag factor, 1 = out of ground effect (see groundEffect)
+
+// Ground effect: induced drag in ground effect divided by induced drag out of it, for a wing at height h above the ground
+// with span b. Wieselsberger's relation, 1 - (1 - 1.32 x) / (1.05 + 7.4 x) with x = h/b. It matches the FAA figures within
+// 1.5 points (induced drag 47.6% lower at 1/10 span, 23.5% at 1/4 span, 1.4% at one span; Pilot's Handbook of Aeronautical
+// Knowledge, as quoted in https://www.aopa.org/news-and-media/all-news/2016/february/29/training-tip). Simplified: the small
+// lift increase in ground effect is not modeled.
+export function groundEffect(hM: number, spanM: number): number {
+  const x = Math.max(0.03, hM / spanM);
+  return clamp(1 - (1 - 1.32 * x) / (1.05 + 7.4 * x), 0, 1);
+}
 export interface AeroOut { L: number; D: number; Fy: number; T: number; CL: number; CD: number; aStall: number; clMax: number; cl0: number; mach: number }
 
 // Pure aerodynamics and thrust. Also used by the self-checks.
@@ -22,7 +33,7 @@ export function aero(cfg: AircraftConfig, i: AeroIn): AeroOut {
   const mach = i.V / i.a;
   const AR = cfg.wingspanM ** 2 / cfg.wingAreaM2;
   const wave = cfg.waveCoef * Math.max(0, mach - cfg.machCrit) ** 3;
-  const CD = cfg.cd0 + CL * CL / (Math.PI * cfg.oswald * AR) + fl.dCd + (i.gearDown ? cfg.gearCd : 0) + wave;
+  const CD = cfg.cd0 + (i.ge ?? 1) * CL * CL / (Math.PI * cfg.oswald * AR) + fl.dCd + (i.gearDown ? cfg.gearCd : 0) + wave;
   const qS = 0.5 * i.rho * i.V * i.V * cfg.wingAreaM2;
   const thr = cfg.idleFrac + (1 - cfg.idleFrac) * i.thrustFrac;
   const T = cfg.thrustN * thr * Math.pow(i.sigma, cfg.thrustLapseExp) * Math.max(0.2, 1 - cfg.thrustMach1 * mach + cfg.thrustMach2 * mach * mach);
@@ -84,7 +95,8 @@ export class FlightModel {
 
     this.throttle = clamp(c.throttle, 0, 1);
     this.thrustFrac += (this.throttle - this.thrustFrac) * (1 - Math.exp(-dt / cfg.spoolTau));
-    const A = aero(cfg, { rho: air.rho, a: air.a, sigma: air.sigma, V, alpha, beta, flapIdx: this.flapIdx, gearDown: this.gearDown, thrustFrac: this.thrustFrac });
+    const ge = Number.isFinite(env.groundH) ? groundEffect(this.h - env.groundH - cfg.wingZ, cfg.wingspanM) : 1;
+    const A = aero(cfg, { rho: air.rho, a: air.a, sigma: air.sigma, V, alpha, beta, flapIdx: this.flapIdx, gearDown: this.gearDown, thrustFrac: this.thrustFrac, ge });
 
     // Forces in the body frame.
     const uw = Math.hypot(vb[0], vb[2]) || 1;
