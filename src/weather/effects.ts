@@ -22,7 +22,7 @@ const fogDaylight = (sunElevDeg: number) => Math.min(1, Math.max(0.04, 0.04 + (s
 export const groundLight = (sunElevDeg: number) => Math.min(1, Math.max(0, Math.sin(sunElevDeg * Math.PI / 180)) * 0.9 + 0.3);
 
 // Soft cloud puff (white; alpha is a radial falloff broken up by two octaves of value noise), drawn once. Taste values.
-function puffImage(): string {
+export function puffImage(): string {
   const N = 128, G = 17, c = document.createElement('canvas'); c.width = c.height = N;
   const g = c.getContext('2d')!, img = g.createImageData(N, N), rnd = mulberry32(7), lat = Array.from({ length: G * G }, () => rnd());
   const vn = (x: number, y: number) => {

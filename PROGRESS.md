@@ -1,6 +1,6 @@
 # Progress
 
-## Current phase: polish. Phase A (game screens, bcfaa39), Phase B (graphics, 012ef9b) and Phase C (A320neo 3D model, c4cd2af) and Phase D (clouds) built 2026-12-08. Next, in order: aircraft lights and tyre smoke, runway look, lighting finish (High), rain and snow; then Cesium OSM Buildings (needs the user's token in `.env` for testing). P-51D, C172 extras and the city lights fix deployed (commit a5b228b).
+## Current phase: polish. Phase A (game screens, bcfaa39), Phase B (graphics, 012ef9b) and Phase C (A320neo 3D model, c4cd2af) Phase D (clouds, 564d1e3) and Phase E (aircraft lights, tyre smoke) built 2026-12-08. Next, in order: runway look, lighting finish (High), rain and snow; then Cesium OSM Buildings (needs the user's token in `.env` for testing). P-51D, C172 extras and the city lights fix deployed (commit a5b228b).
 
 User decisions 2026-12-08: MSFS-like look (dark glass menus); commit and push at the end of each phase once the checks pass. Visual plan approved the same day: A320 from FlightGear (or a model rebuilt from its files), better clouds, aircraft lights, natural runways, lighting finish, rain and snow; OSM Buildings once the token is in `.env`.
 
@@ -29,6 +29,19 @@ User decisions 2026-12-08: MSFS-like look (dark glass menus); commit and push at
 - Gear, eye, belly and wingtip points re-measured on the model; the physics wheels now sit under the model's wheels. The pilot eye is FlightGear's captain view. Cockpit screens stay blank. The outer windshield hides from inside; the head-up display glass is left out.
 - The hangar card is now a render of this model (the drawing and its script are removed).
 - Fly Alongside still draws the followed flight as the simple placeholder: its real type is often not an A320.
+
+### Phase E: aircraft lights and tyre smoke (2026-12-08, built)
+- Lights on all three 3D models, at the positions in their FlightGear model files: red and green wingtip and white tail navigation lights, white strobes (A320, C172), red beacons (A320 top and bottom, C172 fin), landing lights (A320 wing roots and nose gear, C172 left wing, P-51D left wheel well).
+- Beacons and strobes flash 55 times a minute (the rule is 40 to 100, FAA AC 43-217). Strobe double flash timing is ESTIMATED.
+- When they are on (taste, close to common practice): nav lights and beacons always; strobes in the air and on the runway above 15 m/s; landing lights with the gear down below 2,500 ft above ground, or on the ground above 15 m/s. The cockpit view hides beacons and landing lights.
+- Glows are larger at night. They are sprites: they do not light the ground.
+- Tyre smoke: at touchdown, puffs at the main wheels that grow and fade in 1.6 s. Size ESTIMATED, about 3 m (C172) to 6 m (A320); thicker at higher ground speed.
+
+### Test steps for Phase E (Mac)
+1. Free Flight, Night, A320, start on final, chase view: green and red wingtips, white tail, red beacon flashing, white strobes double-flashing, landing lights on.
+2. Land: a puff of smoke at each main wheel. Taxi slowly: strobes and landing lights go off.
+3. Cockpit view: no beacon or landing-light glow in the windows.
+4. iPad: same, and the frame rate does not drop.
 
 ### Phase D: clouds (2026-12-08, built)
 - Bug fixed: in Manual weather (and so in every setup preset) cloud bases were measured from sea level instead of the ground, so at Mexico City (2,230 m) the clouds sat underground and never showed. Manual bases are now above the nearest airport's elevation, as a METAR's are above its station.

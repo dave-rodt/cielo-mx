@@ -1,5 +1,6 @@
 import type { V3 } from './math';
 import type { ModelSpec } from '../globe/aircraftModel';
+import type { LightSpec } from '../globe/aircraftFx';
 
 // pos: flap and slat positions on the 3D model, as fractions of their full travel (A320 only).
 export interface FlapSetting { label: string; dCl0: number; dClMax: number; dCd: number; pos?: [number, number] }
@@ -31,6 +32,7 @@ export interface AircraftConfig {
   view: { eye: V3; chase: V3 };
   shape: Shape;
   model?: ModelSpec;    // real 3D model (otherwise the placeholder built from shape)
+  lights?: LightSpec;   // exterior lights, body frame (from the 3D model's light positions)
   massKg: number; wingAreaM2: number; wingspanM: number; wingZ: number; // wingZ: wing below the center of gravity (m, body z), for ground effect
   cl0: number; clAlpha: number; clMax: number; cd0: number; oswald: number; cyBeta: number;
   thrustN: number; thrustLapseExp: number; thrustMach1: number; thrustMach2: number; idleFrac: number; spoolTau: number;
@@ -76,6 +78,10 @@ export const A320: AircraftConfig = {
   card: { role: 'Twin-jet airliner', stats: [['Max Mach', '0.82'], ['Max altitude', '39,100 ft'], ['Wingspan', '35.8 m']] },
   view: { eye: [13.22, -0.45, -1.76], chase: [-70, 0, -16] },
   model: { url: 'models/a320neo.glb', cg: [-2.97, -0.36], interior: true, hideInside: ['Windsheild'] }, // the outer windshield is opaque
+  // From A320-common.xml light offsets (that file's own 0.831 m up included): wingtips, tail cone, beacons on top and under
+  // the fuselage, landing lights under the wing roots, taxi light on the nose gear.
+  lights: { nav: [[-4.86, -16.65, -1.51], [-4.86, 16.65, -1.51], [-21.77, 0, -1.86]], strobes: [[-5.01, -16.73, -1.51], [-5.01, 16.73, -1.51], [-21.77, 0, -1.86]],
+    beacons: [[0.62, 0, -3.14], [1.0, 0, 1.31]], landing: [[-0.89, -2.22, 0.5], [-0.89, 2.22, 0.5], [10.54, 0, 1.12]] },
   shape: { len: 37.57, r: 1.98, span: 35.8, chord: 3.6, sweepDeg: 25, wingX: -1.5, wingZ: 1.0, engines: 'wing', tTail: false, finH: 5.5, accent: '#6c2d91', body: '#f4f4f6' },
   massKg: 66000, wingAreaM2: 122.6, wingspanM: 35.8, wingZ: 1.9,
   cl0: 0.25, clAlpha: 5.5, clMax: 1.45, cd0: 0.019, oswald: 0.8, cyBeta: 0.8,
@@ -119,6 +125,10 @@ export const C172: AircraftConfig = {
   view: { eye: [-0.231, -0.21, -0.546], chase: [-13, 0, -3.2] },
   shape: { len: 8.2, r: 0.6, span: 11.0, chord: 1.5, sweepDeg: 0, wingX: -0.5, wingZ: -0.75, engines: 'nose', tTail: false, finH: 1.5, accent: '#1d3f8a' },
   model: { url: 'models/c172p.glb', cg: [0.129, -0.273], interior: true, hideInside: ['Propeller.Fast'] },
+  // From c172p.xml light offsets and the beacon, landing and taxi light objects in c172-common.ac, turned by the model's
+  // 3 degree pitch offset: wingtips, tail, beacon on the fin top, landing and taxi lights in the left wing's leading edge.
+  lights: { nav: [[0.05, -5.66, -0.81], [0.05, 5.66, -0.81], [-5.92, 0, -1.56]], strobes: [[0.01, -5.66, -0.81], [0.01, 5.66, -0.81]],
+    beacons: [[-5.31, 0, -1.61]], landing: [[0.43, -2.96, -0.77], [0.38, -2.78, -0.76]] },
   massKg: 2400 * LB, wingAreaM2: 174 * FT2, wingspanM: 36 * FT, wingZ: -0.72, // high wing, 0.72 m above the center of gravity
   cl0: 0.3, clAlpha: 4.6, clMax: 1.57, cd0: 0.017, oswald: 0.72, cyBeta: 0.6,
   thrustN: 0, thrustLapseExp: 0, thrustMach1: 0, thrustMach2: 0, idleFrac: 0.06, spoolTau: 0.3,
@@ -159,6 +169,8 @@ export const P51: AircraftConfig = {
   prop: { powerW: 1490 * HP, sigmaCrit: 0.448, diaM: (11 + 2 / 12) * FT, eff: 0.8 },
   view: { eye: [P51_CG[0] - 3.28972, 0, P51_CG[1] - 0.675], chase: [-20, 0, -5] },
   model: { url: 'models/p51d.glb', cg: P51_CG, interior: true, hideInside: ['PropellerDisk'] },
+  // From P-51D-25-NA.xml light offsets: wingtips, tail, landing light in the left wheel well. No strobes or beacon (1940s).
+  lights: { nav: [[-0.03, -5.67, -0.02], [-0.04, 5.67, -0.04], [-6.54, 0, -0.43]], landing: [[0.09, -0.88, 0.57]] },
   shape: { len: 9.83, r: 0.65, span: 11.28, chord: 2.0, sweepDeg: 0, wingX: 0.6, wingZ: 0.45, engines: 'nose', tTail: false, finH: 1.6, accent: '#c62828', body: '#c3c9cf' },
   massKg: 9700 * LB, wingAreaM2: 235 * FT2, wingspanM: 37 * FT, wingZ: 0.45,
   cl0: 0.15, clAlpha: 4.9, clMax: 1.5, cd0: 0.0165, oswald: 0.8, cyBeta: 0.6,

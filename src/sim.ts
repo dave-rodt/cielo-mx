@@ -9,6 +9,7 @@ import { windAt } from './weather/wind';
 import { AircraftView, bodyFrame } from './globe/aircraftView';
 import { CockpitView } from './globe/cockpit';
 import { AircraftModel, gaugeValues } from './globe/aircraftModel';
+import { AircraftFx } from './globe/aircraftFx';
 import { beforeFrame, terrainState, type SpawnPose } from './globe/globe';
 import { AIRPORTS } from './data/airports';
 import { distanceKm } from './globe/geo';
@@ -51,7 +52,8 @@ export class Sim {
   message = ''; private messageUntil = 0; // short notice shown in the HUD (landing rating, autopilot off)
   // Trip numbers for the logbook.
   trip = { airborneS: 0, maxAltFt: 0, from: '', distKm: 0 };
-  private view: AircraftView | AircraftModel | null = null;
+  private view: AircraftView | AircraftModel | null = null; private fx: AircraftFx | null = null;
+  sunElevDeg = 45; // set by main from the weather effects (lights glow more at night)
   private cockpit: CockpitView | null = null; // built on first use of the cockpit camera, per aircraft
   private last = performance.now(); private acc = 0; private groundH = NaN;
   private pos = new Cesium.Cartesian3(); private carto = new Cesium.Cartographic();
@@ -107,7 +109,7 @@ export class Sim {
   // Change aircraft. Takes effect at the next spawn.
   setAircraft(cfg: AircraftConfig) {
     if (cfg === this.model.cfg) return;
-    this.stop(); this.view?.destroy(); this.view = null; this.cockpit?.destroy(); this.cockpit = null;
+    this.stop(); this.view?.destroy(); this.view = null; this.fx?.destroy(); this.fx = null; this.cockpit?.destroy(); this.cockpit = null;
     this.model = new FlightModel(cfg); this.ap.off();
   }
   setBodyColor(c: string) { this.bodyColor = c; this.view?.destroy(); this.view = null; if (this.running) this.makeView(); }
@@ -116,6 +118,9 @@ export class Sim {
     const x = this.cfg.view.eye[0];
     this.view = this.cfg.model ? new AircraftModel(this.viewer.scene, this.cfg.model)
       : new AircraftView(this.viewer.scene, this.cfg.shape, this.cfg.gear.wheels, this.bodyColor, false, this.cfg.prop ? [x - 0.7, x + 0.85] : undefined);
+    this.fx?.destroy();
+    // Tyre smoke puff size: ESTIMATED, about 3 m for a light aircraft to 6 m for an airliner.
+    this.fx = new AircraftFx(this.viewer.scene, this.cfg.lights, this.cfg.gear.wheels, 2.5 + this.cfg.massKg / 18000);
   }
 
   say(msg: string, secs = 6) { this.message = msg; this.messageUntil = performance.now() + secs * 1000; }
@@ -162,7 +167,7 @@ export class Sim {
   }
 
   stop() {
-    this.running = false; this.view?.destroy(); this.view = null; this.ap.off(); this.cockpit?.update(Cesium.Matrix4.IDENTITY, false, this.model, this.ap);
+    this.running = false; this.view?.destroy(); this.view = null; this.fx?.destroy(); this.fx = null; this.ap.off(); this.cockpit?.update(Cesium.Matrix4.IDENTITY, false, this.model, this.ap);
     this.viewer.trackedEntity = undefined;
     this.viewer.scene.screenSpaceCameraController.enableInputs = true;
     this.resetFov();
@@ -261,6 +266,7 @@ export class Sim {
     if (m.crashed && !this.wasCrashed) { this.wasCrashed = true; sound.crash(); this.controls.rumble(1, 1, 600); this.onEvent({ kind: 'crash', why: m.crashed }); }
     if (!wasGround && m.onGround && !m.crashed && t.airborneS > 5) {
       sound.touchdown(sink); this.controls.rumble(Math.min(1, sink / 3), 0.4, 200);
+      this.fx?.touchdown(bodyFrame(m.lat, m.lon, m.h, m.q).matrix, performance.now() / 1000, clamp(m.out.groundSpeed / 60, 0.3, 1), clamp((this.sunElevDeg + 6) / 12, 0, 1));
       const e = eulerFromQ(m.q);
       const res = rateLanding({ lat: m.lat / D, lon: m.lon / D, trackDeg: (Math.atan2(m.vel[1], m.vel[0]) / D + 360) % 360, sinkMps: sink, bankDeg: e.phi / D }, AIRPORTS);
       const where = res.runway ? `${res.runway.airport} ${res.runway.id}, ${res.runway.pastThresholdM} m past the threshold, ${Math.abs(res.runway.offCenterM)} m ${res.runway.offCenterM >= 0 ? 'right' : 'left'} of center` : 'off a runway';
@@ -324,6 +330,9 @@ export class Sim {
     const vis = !inCockpit || !!this.cfg.prop || ownCockpit;
     if (this.view instanceof AircraftModel) this.view.update(f.matrix, m.gearDown, vis, inCockpit, gaugeValues(m, this.inp, this.ap.hdg, this.gaugeEnv()));
     else this.view?.update(f.matrix, m.gearDown, vis, inCockpit);
+    const agl = m.out.aglM, fast = m.out.groundSpeed > 15;
+    this.fx?.update(f.matrix, performance.now() / 1000, { night: clamp((6 - this.sunElevDeg) / 12, 0, 1), visible: vis && this.running, cockpit: inCockpit,
+      strobes: !m.onGround || fast, landing: m.gearDown && (m.onGround ? fast : !(agl > 762)) });
     if (inCockpit && !ownCockpit) this.cockpit ??= new CockpitView(this.viewer.scene, this.cfg);
     this.cockpit?.update(f.matrix, inCockpit, m, this.ap);
     const C = Cesium.Cartesian3, cam = this.viewer.camera;
