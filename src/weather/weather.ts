@@ -19,12 +19,16 @@ export interface Conditions {
 const REFRESH_MS = 10 * 60_000, MOVE_KM = 40, MAX_STATION_KM = 150, RETRY_MS = 30_000, KT = 0.514444;
 const COVER_PCT: Record<string, number> = { FEW: 20, SCT: 45, BKN: 75, OVC: 100, VV: 100 };
 const CACHE_KEY = 'cielo-wx-v1';
+const nearestAirportElevM = (lat: number, lon: number) =>
+  AIRPORTS.reduce((b, a) => { const d = distanceKm(lat, lon, a.lat, a.lon); return d < b.d ? { d, e: a.elevM } : b; }, { d: Infinity, e: 0 }).e;
 
 export class Weather {
   mode: WxMode = 'live';
   manual: Manual = { ...DEFAULT_MANUAL };
   pireps: Pirep[] = [];
   metar?: Metar; taf = ''; om?: OmData; stationKm = NaN; status = ''; fetchedAt = 0;
+  // Manual cloud bases are above ground: measured from the nearest airport's elevation, as a METAR's are from its station.
+  private manualElevM = 0;
   private force = false; private busy = false; private lastTry = 0; private lastPos: [number, number] | null = null;
   onChange: () => void = () => {};
 
@@ -40,6 +44,7 @@ export class Weather {
 
   // Call about once a second with the aircraft (or camera) position in degrees.
   tick(lat: number, lon: number, now = Date.now()) {
+    if (this.mode === 'manual') this.manualElevM = nearestAirportElevM(lat, lon);
     if (this.mode !== 'live' || this.busy) return;
     if (this.force) { this.force = false; void this.refresh(lat, lon); return; } // runs as soon as any refresh in progress has finished
     if (now - this.lastTry < RETRY_MS) return;
@@ -80,7 +85,7 @@ export class Weather {
       const m = this.manual, sp = m.windKt * KT;
       const profile = buildProfile({ elevM: -500, speedMs: sp, dirDeg: m.windDir });
       const clouds: CloudLayer[] = m.cover === 'NONE' ? [] : [{ cover: m.cover, baseM: m.cloudBaseFt * 0.3048 }];
-      return { profile, gustMs: Math.max(sp, m.gustKt * KT), visM: m.visKm * 1000, clouds, groundElevM: 0, dT: 0, qnhHpa: STD_HPA, capeJkg: 0, cloudPct: m.cover === 'NONE' ? 0 : COVER_PCT[m.cover], cb: false, surfaceWindMs: sp, turbOverride: m.turb < 0 ? null : m.turb, label: 'MANUAL', estimated: [] };
+      return { profile, gustMs: Math.max(sp, m.gustKt * KT), visM: m.visKm * 1000, clouds, groundElevM: this.manualElevM, dT: 0, qnhHpa: STD_HPA, capeJkg: 0, cloudPct: m.cover === 'NONE' ? 0 : COVER_PCT[m.cover], cb: false, surfaceWindMs: sp, turbOverride: m.turb < 0 ? null : m.turb, label: 'MANUAL', estimated: [] };
     }
     const mt = this.metar, om = this.om;
     const elev = mt?.elevM ?? om?.elevM ?? 0;

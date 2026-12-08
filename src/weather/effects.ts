@@ -4,8 +4,10 @@ import type { CloudLayer } from './awc';
 import { mulberry32 } from './turbulence';
 import { windAt } from './wind';
 import { PRESETS, type PresetName } from '../core/presets';
+import { Deck, DECK_THICK_M } from './deck';
 
-// Visual weather: fog from visibility, cloud sprites from METAR layers, sun from the real clock.
+// Visual weather: fog from visibility, clouds from METAR layers (cumulus sprites for FEW and SCT, decks for BKN and OVC),
+// sun from the real clock.
 // FOG_GAIN: 1 = fog is 98% at the reported visibility. Raise (for example 1.3) for denser fog.
 const FOG_GAIN = 1.0;
 const CELL_M = 2500, M_PER_DEG = 111320, COS_LAT = Math.cos(23 * Math.PI / 180); // fixed grid scale, good enough for Mexico (14N-33N)
@@ -19,18 +21,48 @@ const fogDaylight = (sunElevDeg: number) => Math.min(1, Math.max(0.04, 0.04 + (s
 // For surfaces Cesium does not light (runway paint), so they match the ground around them, day and night.
 export const groundLight = (sunElevDeg: number) => Math.min(1, Math.max(0, Math.sin(sunElevDeg * Math.PI / 180)) * 0.9 + 0.3);
 
+// Soft cloud puff (white; alpha is a radial falloff broken up by two octaves of value noise), drawn once. Taste values.
+function puffImage(): string {
+  const N = 128, G = 17, c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d')!, img = g.createImageData(N, N), rnd = mulberry32(7), lat = Array.from({ length: G * G }, () => rnd());
+  const vn = (x: number, y: number) => {
+    const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const at = (a: number, b: number) => lat[(b % G) * G + (a % G)];
+    return (at(i, j) * (1 - sx) + at(i + 1, j) * sx) * (1 - sy) + (at(i, j + 1) * (1 - sx) + at(i + 1, j + 1) * sx) * sy;
+  };
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const u = (x + 0.5) / N * 2 - 1, v = (y + 0.5) / N * 2 - 1, r = Math.hypot(u, v);
+    const n = 0.6 * vn(x / N * 4, y / N * 4) + 0.4 * vn(x / N * 9, y / N * 9);
+    let a = Math.min(1, Math.max(0, (1 - r) * 1.7 - 0.2 + (n - 0.5) * 0.9)); a = a * a * (3 - 2 * a);
+    const k = (y * N + x) * 4; img.data[k] = img.data[k + 1] = img.data[k + 2] = 255; img.data[k + 3] = Math.round(a * 255);
+  }
+  g.putImageData(img, 0, 0); return c.toDataURL();
+}
+
 export class WeatherFx {
-  private clouds: Cesium.CloudCollection;
+  // Cumulus: each cloud is about a dozen soft sprites piled on a flat base (Cesium's CloudCollection looked speckled up close).
+  private clouds: Cesium.BillboardCollection; private puff = puffImage();
   // Clouds drift with the wind at their altitude. Each layer keeps the distance (m) it has drifted east and north; cloud cells are
   // fixed in the drifting frame, so the same cell always gives the same cloud.
   private drift = [{ e: 0, n: 0 }, { e: 0, n: 0 }, { e: 0, n: 0 }]; private drift0 = [{ e: 0, n: 0 }, { e: 0, n: 0 }, { e: 0, n: 0 }];
-  private meta: { li: number; lat: number; lon: number; z: number }[] = []; private lastDriftAt = performance.now();
+  // Per sprite: layer, position in the drifting frame, shade (darker at the cloud base) and haze (0..1, by distance).
+  private meta: { li: number; lat: number; lon: number; z: number; shade: number; haze: number }[] = []; private lastDriftAt = performance.now();
   private invVis = 0; private visM = 40000; sunElevDeg = 45; private fogMat: Cesium.Material;
   private key = ''; private lastPos: [number, number] = [NaN, NaN];
+  // BKN and OVC layers are decks (see deck.ts). center: deck center in the grid frame (meters east, north).
+  private decks: { deck: Deck; li: number; e: number; n: number }[] = []; private deckKey = '';
+  // Inside a deck: a white sphere around the camera hides everything farther than 60 m (the cockpit and a chase-view
+  // aircraft stay visible).
+  private whiteout: Cesium.Primitive;
+  private light = [1, 1, 1]; private ambient = [0.66, 0.71, 0.8]; private cloudColor = new Cesium.Color(1, 1, 1, 1); private carto = new Cesium.Cartographic();
   count = 0;
 
   constructor(private viewer: Cesium.Viewer) {
-    this.clouds = viewer.scene.primitives.add(new Cesium.CloudCollection({ noiseDetail: 8 }));
+    this.clouds = viewer.scene.primitives.add(new Cesium.BillboardCollection({ scene: viewer.scene, blendOption: Cesium.BlendOption.TRANSLUCENT }));
+    this.whiteout = viewer.scene.primitives.add(new Cesium.Primitive({ asynchronous: false, show: false,
+      geometryInstances: new Cesium.GeometryInstance({ id: 'whiteout', geometry: new Cesium.EllipsoidGeometry({ radii: new Cesium.Cartesian3(60, 60, 60), vertexFormat: Cesium.PerInstanceColorAppearance.FLAT_VERTEX_FORMAT }),
+        attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(Cesium.Color.WHITE) } }),
+      appearance: new Cesium.PerInstanceColorAppearance({ flat: true, translucent: true, closed: false }) }));
     viewer.scene.preUpdate.addEventListener(() => this.frame());
     // Fog is drawn by a material on the globe: it shades only the ground, so the aircraft and clouds stay sharp.
     // The material is blended over the imagery with alpha = fog amount (see setFog).
@@ -83,6 +115,16 @@ export class WeatherFx {
     const n = Cesium.Cartesian3.normalize(cam.positionWC, new Cesium.Cartesian3());
     const tilt = 1 - Math.abs(Cesium.Cartesian3.dot(cam.directionWC, n));
     f.density = 2.0 * this.invVis / Math.max(0.3, tilt);
+    // Decks: show the sheet facing the camera; white-out inside one.
+    const camH = Cesium.Cartographic.fromCartesian(cam.positionWC, undefined, this.carto)?.height ?? NaN;
+    let inside = 0;
+    for (const d of this.decks) inside = Math.max(inside, d.deck.show(camH));
+    this.whiteout.show = inside > 0;
+    if (inside > 0) {
+      this.whiteout.modelMatrix = Cesium.Matrix4.fromTranslation(cam.positionWC, this.whiteout.modelMatrix);
+      const a = this.whiteout.getGeometryInstanceAttributes('whiteout'), g = 0.82;
+      if (a) a.color = Cesium.ColorGeometryInstanceAttribute.toValue(new Cesium.Color(this.light[0] * g, this.light[1] * g, this.light[2] * g, 0.94 * inside), a.color);
+    }
   }
 
   // Real sun: sets the clock (Cesium lights the globe from it) and the fog color. Sun elevation uses Cesium's own sun position (error under 0.5 degrees).
@@ -106,6 +148,31 @@ export class WeatherFx {
     const w = Math.min(1, Math.max(0, (12 - this.sunElevDeg) / 12)), b = fogDaylight(this.sunElevDeg);
     const mix = (gray: number, blue: number, warm: number) => Math.min(1, (gray + (blue - gray) * c) * (1 + (warm - 1) * w)) * b;
     this.fogMat.uniforms.fogColor = new Cesium.Cartesian3(mix(0.80, 0.70, 1.3), mix(0.82, 0.80, 0.97), mix(0.85, 0.91, 0.68));
+    // Sunlight on clouds: white by day, warmer as the sun gets low, dark at night (taste values).
+    const lb = Math.max(0.035, b), warm = [1.0, 0.8, 0.62];
+    this.light = warm.map(k => (1 + (k - 1) * 0.65 * w) * lb);
+    this.ambient = [0.66, 0.71, 0.8].map(k => k * lb); // shaded cloud parts take the sky's cool light
+    const cc = new Cesium.Color(this.light[0], this.light[1], this.light[2], 1);
+    if (!cc.equalsEpsilon(this.cloudColor, 0.01)) { this.cloudColor = cc; this.colorPuffs(); }
+    this.updateDecks();
+  }
+
+  // Sprite color: from the sky's light (shade 0, the base) to sunlight (shade 1, the top), blended toward the fog color with
+  // distance.
+  private colorPuffs() {
+    const f = this.fogMat.uniforms.fogColor as Cesium.Cartesian3, fog = [f.x, f.y, f.z], L = this.light, A = this.ambient;
+    for (let i = 0; i < this.meta.length; i++) {
+      const { shade: s, haze: h } = this.meta[i], k = 0.35 + 0.65 * s;
+      const c = [0, 1, 2].map(j => { const lit = A[j] + (L[j] - A[j]) * k; return lit + (fog[j] - lit) * h; });
+      this.clouds.get(i).color = new Cesium.Color(c[0], c[1], c[2], 1);
+    }
+  }
+
+  private updateDecks() {
+    const haze = this.fogMat.uniforms.fogColor as Cesium.Cartesian3;
+    // The noise is fixed in the drifting frame: a feature moves east as the layer drifts east.
+    const below = this.light.map((l, j) => this.ambient[j] + (l - this.ambient[j]) * 0.35);
+    for (const d of this.decks) d.deck.update(d.e - this.drift[d.li].e, d.n - this.drift[d.li].n, below, this.light, haze, 1 / this.visM);
   }
 
   // Called about once a second: advance each layer's drift by the wind at its altitude, then move the sprites.
@@ -119,6 +186,7 @@ export class WeatherFx {
       const m = this.meta[i], d = this.drift[m.li];
       this.clouds.get(i).position = Cesium.Cartesian3.fromDegrees(m.lon + d.e / (M_PER_DEG * COS_LAT), m.lat + d.n / M_PER_DEG, m.z);
     }
+    this.updateDecks();
   }
 
   // Rebuild cloud sprites when the aircraft moved 1.5 km, the layers changed, or the preset changed.
@@ -126,7 +194,9 @@ export class WeatherFx {
   updateClouds(cond: Conditions, latDeg: number, lonDeg: number, mslOffset: number, preset: PresetName) {
     const reach = Math.max(2500, cond.visM * 1.5); // clouds farther than this would be lost in the haze (they are not fogged by Cesium)
     const p = PRESETS[preset];
-    const key = JSON.stringify([cond.clouds.map(c => [c.cover, Math.round(c.baseM / 50)]), Math.round(cond.groundElevM / 50), preset, Math.round(mslOffset / 20), Math.round(reach / 500)]);
+    // Sprites are sorted by distance from the camera, so crossing a layer (above to below) rebuilds them.
+    const camH = this.viewer.camera.positionCartographic.height;
+    const key = JSON.stringify([cond.clouds.map(c => [c.cover, Math.round(c.baseM / 50), camH > cond.groundElevM + c.baseM - mslOffset + 500]), Math.round(cond.groundElevM / 50), preset, Math.round(mslOffset / 20), Math.round(reach / 500)]);
     const moved = Math.hypot((latDeg - this.lastPos[0]) * M_PER_DEG, (lonDeg - this.lastPos[1]) * M_PER_DEG * COS_LAT);
     const driftMoved = Math.max(...this.drift.map((d, i) => Math.hypot(d.e - this.drift0[i].e, d.n - this.drift0[i].n)));
     if (key === this.key && !(moved > 1500) && !(driftMoved > 1500)) return;
@@ -134,9 +204,25 @@ export class WeatherFx {
     this.key = key; this.lastPos = [latDeg, lonDeg];
     this.clouds.removeAll(); this.meta = [];
     this.count = 0;
+    // Decks for BKN, OVC and VV layers, centered on a 10 km grid point near the aircraft (they reach 2.5 cloud radii, at
+    // least 20 km, so the edge stays out in the haze). Rebuilt only when the layers or the grid point change.
+    const half = Math.max(20000, 2.5 * p.cloudRadiusM), ge = Math.round(lonDeg * M_PER_DEG * COS_LAT / 10000) * 10000, gn = Math.round(latDeg * M_PER_DEG / 10000) * 10000;
+    if (`${key} ${ge} ${gn}` !== this.deckKey) {
+      this.deckKey = `${key} ${ge} ${gn}`;
+      for (const d of this.decks) d.deck.destroy();
+      this.decks = [];
+      const rect = Cesium.Rectangle.fromDegrees((ge - half) / (M_PER_DEG * COS_LAT), (gn - half) / M_PER_DEG, (ge + half) / (M_PER_DEG * COS_LAT), (gn + half) / M_PER_DEG);
+      cond.clouds.slice(0, 3).forEach((layer, li) => {
+        if (!isDeck(layer)) return;
+        const base = cond.groundElevM + layer.baseM - mslOffset;
+        this.decks.push({ deck: new Deck(this.viewer.scene, rect, [2 * half, 2 * half], base, base + DECK_THICK_M, COVERAGE[layer.cover], layer.cover === 'BKN' ? 0.68 : 0.58), li, e: ge, n: gn });
+      });
+      this.updateDecks();
+    }
     const R = Math.ceil(p.cloudRadiusM / CELL_M);
     const cands: { d: number; lat: number; lon: number; layer: CloudLayer; li: number; rnd: () => number }[] = [];
     cond.clouds.slice(0, 3).forEach((layer, li) => {
+      if (isDeck(layer)) return;
       // Where the aircraft is in this layer's drifting frame.
       const dr = this.drift[li], fLat = latDeg - dr.n / M_PER_DEG, fLon = lonDeg - dr.e / (M_PER_DEG * COS_LAT);
       const cx = Math.floor(fLon * M_PER_DEG * COS_LAT / CELL_M), cy = Math.floor(fLat * M_PER_DEG / CELL_M);
@@ -150,17 +236,33 @@ export class WeatherFx {
       }
     });
     cands.sort((a, b) => a.d - b.d); // nearest first, so the cap removes the far ones
-    for (const c of cands.slice(0, p.cloudMax)) {
-      const flat = c.layer.cover === 'BKN' || c.layer.cover === 'OVC' || c.layer.cover === 'VV';
-      const w = flat ? 4500 + c.rnd() * 2000 : 1800 + c.rnd() * 2200, h = flat ? 600 + c.rnd() * 300 : 700 + c.rnd() * 700;
+    // Each cloud: 9-13 sprites in a dome on a flat base, more of them low and near the middle, smaller toward the top.
+    // The base sprites are darker. Sizes and shades are taste values. Far sprites fade out before the reach.
+    const sprites: (typeof this.meta[number] & { size: number; d: number })[] = [];
+    for (const c of cands.slice(0, Math.floor(p.cloudMax / 2))) {
+      const w = 1300 + c.rnd() * 1500, h = w * (0.5 + c.rnd() * 0.3), n = 9 + Math.floor(c.rnd() * 5);
       const baseMsl = cond.groundElevM + c.layer.baseM;
-      const z = baseMsl + h / 2 - mslOffset, dr = this.drift[c.li];
-      this.meta.push({ li: c.li, lat: c.lat, lon: c.lon, z });
-      this.clouds.add({
-        position: Cesium.Cartesian3.fromDegrees(c.lon + dr.e / (M_PER_DEG * COS_LAT), c.lat + dr.n / M_PER_DEG, z),
-        scale: new Cesium.Cartesian2(w, h), brightness: flat ? 0.8 : 1, slice: 0.3 + c.rnd() * 0.4,
-      });
+      for (let k = 0; k < n; k++) {
+        const ang = c.rnd() * 2 * Math.PI, rr = Math.sqrt(c.rnd()) * 0.36, t = Math.pow(c.rnd(), 1.3) * (1 - rr * 1.4);
+        const size = w * (0.34 + c.rnd() * 0.2) * (1 - 0.35 * t), ox = Math.cos(ang) * rr * w, oy = Math.sin(ang) * rr * w * 0.8;
+        const lat = c.lat + oy / M_PER_DEG, lon = c.lon + ox / (M_PER_DEG * COS_LAT);
+        const z = baseMsl + size * 0.36 + Math.max(0, t) * (h - size * 0.5) - mslOffset;
+        const dr = this.drift[c.li], d = Math.hypot((lat + dr.n / M_PER_DEG - latDeg) * M_PER_DEG, (lon + dr.e / (M_PER_DEG * COS_LAT) - lonDeg) * M_PER_DEG * COS_LAT);
+        sprites.push({ li: c.li, lat, lon, z, shade: Math.min(1, Math.max(0, t) * 1.3), haze: 1 - Math.exp(-3.912 * (d / Math.max(300, cond.visM)) ** 2), size, d: Math.hypot(d, z - camH) });
+      }
+    }
+    // Far to near, so the sprites blend in roughly the right order (one draw call, in insertion order).
+    const fade = new Cesium.NearFarScalar(Math.min(p.cloudRadiusM, reach) * 0.6, 1, Math.min(p.cloudRadiusM, reach), 0);
+    sprites.sort((a, b) => b.d - a.d);
+    for (const sp of sprites) {
+      const dr = this.drift[sp.li];
+      this.meta.push({ li: sp.li, lat: sp.lat, lon: sp.lon, z: sp.z, shade: sp.shade, haze: sp.haze });
+      this.clouds.add({ position: Cesium.Cartesian3.fromDegrees(sp.lon + dr.e / (M_PER_DEG * COS_LAT), sp.lat + dr.n / M_PER_DEG, sp.z),
+        image: this.puff, sizeInMeters: true, width: sp.size, height: sp.size, translucencyByDistance: fade });
       this.count++;
     }
+    this.colorPuffs();
   }
 }
+
+const isDeck = (l: CloudLayer) => l.cover === 'BKN' || l.cover === 'OVC' || l.cover === 'VV';

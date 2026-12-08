@@ -57,6 +57,10 @@ describe('wind', () => {
     const mid = windAt([{ hMsl: 0, u: 0, v: 0 }, { hMsl: 1000, u: 10, v: 20 }], 500);
     expect(mid).toEqual([10, 5, 0]); // NED: north 10, east 5
   });
+  it('a NaN altitude gets the lowest point instead of running off the end', () => {
+    expect(windAt([{ hMsl: -500, u: 3, v: 4 }], NaN)).toEqual([4, 3, 0]);
+    expect(windAt([{ hMsl: 0, u: 1, v: 2 }, { hMsl: 1000, u: 10, v: 20 }], NaN)).toEqual([2, 1, 0]);
+  });
 });
 
 describe('gusts', () => {

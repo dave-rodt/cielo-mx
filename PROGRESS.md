@@ -1,6 +1,6 @@
 # Progress
 
-## Current phase: polish. Phase A (game screens, bcfaa39), Phase B (graphics, 012ef9b) and Phase C (A320neo 3D model) built 2026-12-08. Next, in order: clouds, aircraft lights and tyre smoke, runway look, lighting finish (High), rain and snow; then Cesium OSM Buildings (needs the user's token in `.env` for testing). P-51D, C172 extras and the city lights fix deployed (commit a5b228b).
+## Current phase: polish. Phase A (game screens, bcfaa39), Phase B (graphics, 012ef9b) and Phase C (A320neo 3D model, c4cd2af) and Phase D (clouds) built 2026-12-08. Next, in order: aircraft lights and tyre smoke, runway look, lighting finish (High), rain and snow; then Cesium OSM Buildings (needs the user's token in `.env` for testing). P-51D, C172 extras and the city lights fix deployed (commit a5b228b).
 
 User decisions 2026-12-08: MSFS-like look (dark glass menus); commit and push at the end of each phase once the checks pass. Visual plan approved the same day: A320 from FlightGear (or a model rebuilt from its files), better clouds, aircraft lights, natural runways, lighting finish, rain and snow; OSM Buildings once the token is in `.env`.
 
@@ -29,6 +29,18 @@ User decisions 2026-12-08: MSFS-like look (dark glass menus); commit and push at
 - Gear, eye, belly and wingtip points re-measured on the model; the physics wheels now sit under the model's wheels. The pilot eye is FlightGear's captain view. Cockpit screens stay blank. The outer windshield hides from inside; the head-up display glass is left out.
 - The hangar card is now a render of this model (the drawing and its script are removed).
 - Fly Alongside still draws the followed flight as the simple placeholder: its real type is often not an A320.
+
+### Phase D: clouds (2026-12-08, built)
+- Bug fixed: in Manual weather (and so in every setup preset) cloud bases were measured from sea level instead of the ground, so at Mexico City (2,230 m) the clouds sat underground and never showed. Manual bases are now above the nearest airport's elevation, as a METAR's are above its station.
+- Bug fixed: the wind lookup ran off the end of its table for a NaN altitude and stopped the renderer ("Cannot read properties of undefined (reading 'hMsl')"). Seen only from a test script, fixed in the shared function, with a test.
+- Cumulus (FEW, SCT): each cloud is 9-13 soft sprites piled in a dome on a flat base, replacing Cesium's procedural clouds (speckled up close). Bases take the sky's cool light, tops the sun's (warm at golden hour), dark at night. Far clouds fade into the haze.
+- BKN, OVC and VV layers are decks: a noise-textured sheet, gray from below, white from above, with gaps for BKN. Inside a deck (600 m thick, ESTIMATED) a white-out hides everything farther than 60 m; the cockpit and a chase-view aircraft stay visible.
+- Colors are taste values. Sprite counts: about 165 (Low), 440 (Medium), 825 (High).
+
+### Test steps for Phase D (Mac)
+1. Free Flight, Noon, Scattered: cumulus with flat gray-blue bases and white tops. Golden hour: peach tops. Night: dark.
+2. Low overcast, start on final: a gray ceiling. Climb through it: white-out, then a white deck below you.
+3. Windy (broken): blue gaps in the deck.
 
 ### Test steps for Phase C (Mac)
 1. Free Flight, hangar: the A320 card shows the white Cielo MX jet. Fly it at noon.

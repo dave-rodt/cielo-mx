@@ -22,11 +22,12 @@ export function buildProfile(surface: { elevM: number; speedMs: number; dirDeg: 
 }
 
 // Mean wind at an altitude, linear between points, constant outside. Returned in NED (north, east, down).
+// A NaN altitude gets the lowest point (the comparisons are written so NaN fails them; the loop below would run off the end).
 export function windAt(p: WindProfile, hMsl: number): V3 {
   if (!p.length) return [0, 0, 0];
-  if (hMsl <= p[0].hMsl) return [p[0].v, p[0].u, 0];
+  if (!(hMsl > p[0].hMsl)) return [p[0].v, p[0].u, 0];
   const last = p[p.length - 1];
-  if (hMsl >= last.hMsl) return [last.v, last.u, 0];
+  if (!(hMsl < last.hMsl)) return [last.v, last.u, 0];
   let i = 1; while (p[i].hMsl < hMsl) i++;
   const a = p[i - 1], b = p[i], f = (hMsl - a.hMsl) / (b.hMsl - a.hMsl);
   return [a.v + (b.v - a.v) * f, a.u + (b.u - a.u) * f, 0];
