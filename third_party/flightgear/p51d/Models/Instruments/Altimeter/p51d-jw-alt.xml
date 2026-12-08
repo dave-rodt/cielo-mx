@@ -1,0 +1,127 @@
+<?xml version="1.0"?>
+<PropertyList>
+
+ <path>p51d-jw-alt.ac</path>
+
+ <animation>
+  <type>material</type>
+  <object-name>Face</object-name>
+  <object-name>Needle1</object-name>
+  <object-name>Needle2</object-name>
+  <object-name>Needle3</object-name>
+  <object-name>PressureDial</object-name>
+  <emission>
+    <factor-prop>/controls/lighting/instruments-norm</factor-prop>
+    <red>0.35</red>
+    <green>0.35</green>
+    <blue>0.4</blue>
+  </emission>
+ </animation>
+
+ <animation>
+  <type>material</type>
+  <object-name>bezeloutside</object-name>
+  <object-name>bezelBase</object-name>
+  <emission>
+    <factor-prop>/controls/lighting/cabin-norm</factor-prop>
+    <red>0.2</red>
+    <green>0.1</green>
+    <blue>0.1</blue>
+  </emission>
+ </animation>
+
+ <animation>
+  <type>rotate</type>
+  <object-name>Needle1</object-name>
+  <property>/instrumentation/altimeter/indicated-altitude-ft</property>
+  <factor>0.36</factor>
+  <axis>
+   <x>-1</x>
+   <y>0</y>
+   <z>0</z>
+  </axis>
+ </animation>
+
+ <animation>
+  <type>rotate</type>
+  <object-name>Needle2</object-name>
+  <property>/instrumentation/altimeter/indicated-altitude-ft</property>
+  <factor>0.036</factor>
+  <axis>
+   <x>-1</x>
+   <y>0</y>
+   <z>0</z>
+  </axis>
+ </animation>
+
+ <animation>
+  <type>rotate</type>
+  <object-name>Needle3</object-name>
+  <property>/instrumentation/altimeter/indicated-altitude-ft</property>
+  <factor>0.0036</factor>
+  <axis>
+   <x>-1</x>
+   <y>0</y>
+   <z>0</z>
+  </axis>
+ </animation>
+
+    <animation>
+        <type>knob</type>
+        <drag-direction>horizontal</drag-direction>
+        <drag-scale-px>10.0</drag-scale-px>
+        <object-name>Knob</object-name>
+        <property>/instrumentation/altimeter/setting-inhg</property>
+        <factor>100.0</factor>
+        <axis>
+            <x>-1</x>
+        </axis>
+        <center>
+            <x-m> 0.00756</x-m>
+            <y-m>-0.03288</y-m>
+            <z-m>-0.03190</z-m>
+        </center>
+        <action>
+            <binding>
+                <command>property-adjust</command>
+                <property>/instrumentation/altimeter/setting-inhg</property>
+                <factor>0.01</factor>
+                <min>28.0</min>
+                <max>31.3</max>
+                <wrap>false</wrap>
+            </binding>
+        </action>
+        <hovered>
+            <binding>
+                <command>set-tooltip</command>
+                <tooltip-id>altimeter-knob</tooltip-id>
+                <label>Altimeter: %.2f in HG</label>
+                <property>/instrumentation/altimeter/setting-inhg</property>
+            </binding>
+        </hovered>
+    </animation>
+
+ <animation>
+  <type>rotate</type>
+  <object-name>PressureDial</object-name>
+  <property>/instrumentation/altimeter/setting-inhg</property>
+  <interpolation>
+   <entry>
+    <ind>28</ind>
+    <dep>-200</dep>
+   </entry>
+   <entry>
+    <ind>30</ind>
+    <dep>0</dep>
+   </entry>
+   <entry>
+    <ind>31.3</ind>
+    <dep>130</dep>
+   </entry>
+  </interpolation>
+  <axis>
+   <x>1</x>
+  </axis>
+ </animation>
+
+</PropertyList>

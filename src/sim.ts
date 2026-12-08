@@ -322,7 +322,7 @@ export class Sim {
     if (this.viewKey !== `t${inCockpit}`) { this.viewKey = `t${inCockpit}`; this.onView(true, inCockpit); }
     const ownCockpit = !!this.cfg.model?.interior; // a 3D model with its own cockpit: the camera sits inside it
     const vis = !inCockpit || !!this.cfg.prop || ownCockpit;
-    if (this.view instanceof AircraftModel) this.view.update(f.matrix, m.gearDown, vis, inCockpit, gaugeValues(m, this.inp, this.ap.hdg));
+    if (this.view instanceof AircraftModel) this.view.update(f.matrix, m.gearDown, vis, inCockpit, gaugeValues(m, this.inp, this.ap.hdg, this.gaugeEnv()));
     else this.view?.update(f.matrix, m.gearDown, vis, inCockpit);
     if (inCockpit && !ownCockpit) this.cockpit ??= new CockpitView(this.viewer.scene, this.cfg);
     this.cockpit?.update(f.matrix, inCockpit, m, this.ap);
@@ -356,6 +356,13 @@ export class Sim {
     else if (this.cam === 'tower') this.towerView();
     const msg = performance.now() < this.messageUntil ? this.message : '';
     this.hud.update(m, { pfd: !inCockpit, cockpit: inCockpit, qnhHpa: this.cond?.qnhHpa ?? 1013.25, camera: this.cam, paused: this.paused, autoTrim: m.autoTrim, turb: this.turb, ap: this.ap, msg, extra: this.hudExtra });
+  }
+
+  // Outside air temperature and local solar time (the same "local" as the time-of-day setting: UTC + longitude / 15 h).
+  private gaugeEnv() {
+    const m = this.model, d = Cesium.JulianDate.toDate(this.viewer.clock.currentTime);
+    const utc = d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds();
+    return { oatC: isa(m.h + m.mslOffset, this.cond?.dT ?? 0).T - 273.15, localSec: ((utc + m.lon * 180 / Math.PI * 240) % 86400 + 86400) % 86400 };
   }
 
   // Tower view: from 40 m above the nearest airport, looking at the aircraft, zooming in as it gets farther away.

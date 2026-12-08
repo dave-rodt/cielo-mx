@@ -1,0 +1,103 @@
+<?xml version="1.0"?>
+<PropertyList>
+
+ <path>p51d-jw-clock.ac</path>
+
+ <animation>
+  <type>material</type>
+  <object-name>Face</object-name>
+  <object-name>MinuteHand</object-name>
+  <object-name>HourHand</object-name>
+  <object-name>SecondHand</object-name>
+  <emission>
+    <factor-prop>/controls/lighting/instruments-norm</factor-prop>
+    <red>0.35</red>
+    <green>0.35</green>
+    <blue>0.4</blue>
+  </emission>
+ </animation>
+
+ <animation>
+  <type>material</type>
+  <object-name>bezeloutside</object-name>
+  <object-name>bezelBase</object-name>
+  <emission>
+    <factor-prop>/controls/lighting/cabin-norm</factor-prop>
+    <red>0.2</red>
+    <green>0.1</green>
+    <blue>0.1</blue>
+  </emission>
+ </animation>
+
+ <animation>
+  <type>rotate</type>
+  <object-name>HourHand</object-name>
+  <property>/instrumentation/clock/local-sec</property>
+  <factor>0.00833333333333333</factor>
+  <axis>
+   <x>-1</x>
+   <y>0</y>
+   <z>0</z>
+  </axis>
+ </animation>
+
+ <animation>
+  <type>rotate</type>
+  <object-name>MinuteHand</object-name>
+  <property>/instrumentation/clock/local-sec</property>
+  <factor>0.1</factor>
+  <axis>
+   <x>-1</x>
+   <y>0</y>
+   <z>0</z>
+  </axis>
+ </animation>
+
+ <animation>
+  <type>rotate</type>
+  <object-name>SecondHand</object-name>
+  <property>/instrumentation/clock/local-sec</property>
+  <factor>6</factor>
+  <axis>
+   <x>-1</x>
+    <y>0</y>
+    <z>0</z>
+   </axis>
+  </animation>
+
+    <animation>
+        <type>knob</type>
+        <drag-direction>horizontal</drag-direction>
+        <drag-scale-px>10.0</drag-scale-px>
+        <object-name>AdjustKnob</object-name>
+        <property>/instrumentation/clock/offset-sec</property>
+        <factor>6.0</factor><!-- 6 deg/s = 360 deg/min -->
+        <axis>
+            <x>-1</x>
+        </axis>
+        <center>
+            <x-m>0.00414</x-m>
+            <y-m>-0.02175</y-m>
+            <z-m>-0.02239</z-m>
+        </center>
+        <action>
+            <binding>
+                <command>property-adjust</command>
+                <property>/instrumentation/clock/offset-sec</property>
+                <factor>60</factor>
+                <min>0</min>
+                <max>43200</max>
+                <wrap>true</wrap>
+            </binding>
+        </action>
+        <hovered>
+            <binding>
+                <command>set-tooltip</command>
+                <tooltip-id>clock-knob</tooltip-id>
+                <label>Local time: %s</label>
+                <property>/instrumentation/clock/local-short-string</property>
+            </binding>
+        </hovered>
+    </animation>
+
+</PropertyList>

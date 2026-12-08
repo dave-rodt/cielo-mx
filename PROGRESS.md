@@ -1,6 +1,6 @@
 # Progress
 
-## Current phase: Phases 5-7 and most of Phase 8 built (2026-12-08, not committed yet). Waiting for the user's Mac test, then the iPad check.
+## Current phase: Phases 5-7, most of Phase 8 and the C172 built and deployed (2026-12-08, commit 7c19665). Next: P-51D from FlightGear. Waiting for the user's Mac test, then the iPad check.
 
 Testing decision: Mac only in Phases 2-5. One 10-minute iPad check after Phase 4. Full iPad and HD 530 PC tests before Phase 7 is signed off. Tilt-to-steer and look-by-moving stay untested until an iPad check.
 Control decision: iPad uses tilt-to-steer. Bluetooth controller through the Gamepad API.
@@ -10,17 +10,17 @@ Sounds: synthesized in code (Web Audio). FlightGear sounds not used (mixed licen
 1. Done 2026-12-08: Worker deployed with `/traffic/callsign/{CALLSIGN}` (checked live: AMX563 answers 200). Without a key adsb.lol already answered 429 once (500 requests a day per IP; the Worker shares one Cloudflare IP pool).
 2. Done 2026-12-08: adsb.lol key set as the Worker secret ADSBLOL_KEY (portal: https://www.adsb.lol/portal; header x-api-key; source https://www.adsb.lol/docs/open-data/api/). Checked after: both traffic routes answer 200.
 3. A320neo exterior: the user downloads a CC BY glTF model from Sketchfab (account needed): dursoalfio's A320neo (50k triangles) or Kyaie's A320 (13k). I shrink it and wire it in. The C172 and P-51D come from FlightGear, so they need no download.
-4. Commit and push (pushing redeploys the site).
+4. Done 2026-12-08: committed and pushed (7c19665); the site redeployed and serves the C172 model.
 5. City lights: in Cesium ion, Asset Depot, add "Earth at Night" (asset 3812) to My Assets, if it is not there already. Without it the layer fails quietly and the night stays dark.
 
-### Fly Alongside position fix (2026-12-08, built, not committed)
+### Fly Alongside position fix (2026-12-08, built, deployed)
 - Bug: report ages count from when adsb.lol built its answer, but the Worker (20 s, fallback up to 10 min) and the browser cache answers, and the app never added that time. Live test: the real flight was drawn up to about 30 s behind (7 km at cruise), jumped 2-3.5 km ahead at each report, and the follower ended 14 km behind. Fixed in one shared helper (`ageReply` in `src/traffic/normalize.ts`) used by both traffic routes; the browser no longer keeps its own copy (`cache: 'no-store'`); server time keeps its milliseconds. A device clock that is clearly wrong is detected and shown in the traffic status.
 - Bug: after 60 s without a report the followed flight froze in mid-air and the follower flew past it. The followed flight now keeps its last track and speed for up to 10 minutes (labeled estimated; other traffic still stops at 60 s).
 - The follower now starts beside the flight's predicted position, not where its icon was still easing from.
 - Live headless test (CJT920 at cruise): corrections at new reports 49 m and 4 m (were 1.9 and 3.5 km); started 1 m from the slot. That flight was faster than the A320neo can fly at its altitude, so the follower slowly fell back (about 3 m/s), as the panel says.
 - Worker side (optional redeploy): the shared parser now keeps server time to the millisecond; until the Worker is redeployed it is rounded to the second (up to 224 m ahead at cruise).
 
-### Look and HUD round 1 (2026-12-08, built, not committed)
+### Look and HUD round 1 (2026-12-08, built, deployed)
 After comparing with MSFS 2024 screenshots (user decisions 2026-12-08: MSFS-style HUD yes; Google Photorealistic 3D Tiles on High yes, next round; search for cockpit models).
 - HUD: instrument display bottom-left, small labeled readouts bottom-right, warnings top center. In the cockpit view the readouts move to the top. On touch screens both sit at the top, clear of the throttle, stick and buttons. The menu folds to its title while flying (H key or tap the title to open it); on a Mac the button bar hides with it.
 - Labels: while flying, airports are labeled only within 150 km (large) or 60 km (others); from the globe view they still show from far away. From the cockpit, airport and traffic labels are depth tested, so the cockpit (and terrain) hides them; runway names are hidden.
@@ -28,21 +28,25 @@ After comparing with MSFS 2024 screenshots (user decisions 2026-12-08: MSFS-styl
 - Propeller disc: smooth circle (64 sides, fainter).
 - Checked headless at 1280 x 720 (Mac) and 1180 x 820 with touch (iPad): no overlaps except the touch buttons over the lower cockpit panel. Labels behind the cockpit not checked headless (needs terrain and traffic).
 
-### Aircraft lineup change (user decision 2026-12-08, C172 done, P-51D next, not committed)
+### Aircraft lineup change (user decision 2026-12-08; C172 deployed, P-51D built 2026-12-08, not committed)
 - Lineup: Cessna 172P (replaces the CJ3, now the default), A320neo, P-51D. The CJ3 and P-47D are removed. Cockpits and exteriors for the 172 and P-51D come from FlightGear (GPL-2.0). The A320neo exterior will come from Sketchfab (CC BY, user download).
 - `scripts/fg2gltf.py` (runs in Blender 5.3) converts a FlightGear model (XML + AC3D) to glTF. Config per aircraft in `scripts/fg/`. It places sub-models by their offsets, honors `<texture-path>`, tints self-lit parts by their texture, and leaves out lights, glass, hotspots and the radio digit strips. FlightGear rotate and translate animations on supported properties become nodes `anim0`, `anim1`... with their steps in glTF extras.
 - C172P model: c172p-team/c172p at commit 66ae50bd, 128k triangles, 2.5 MB after `gltf-transform optimize` (meshopt + WebP, `--join-named false` keeps the moving parts). Source files ship in `third_party/flightgear/c172p/` (GPL); rebuilding from them gives the same model. The registration 4X-CHV (may be a real aircraft) is now the made-up XB-CMX, and the maker's logo is painted off the tail.
 - Moving parts, driven each frame (`src/globe/aircraftModel.ts`): airspeed, attitude, altimeter, vertical speed, heading card and bug, turn coordinator and ball, tachometer, ailerons, elevator, rudder, flaps. Checked headless: needles read the same as the flight model in a climb, descent and right bank; surfaces move the right way. The tachometer uses the same ESTIMATED rpm as the engine sound (700 idle to 2,700 full power).
 - In the C172 cockpit the HUD instrument display is off (the real gauges show it), and the propeller blur is hidden (it darkened the whole view).
 - C172 flight model from the POH and TCDS (cited in `src/flight/aircraft.ts`): top speed 121 kt (POH 123), climb 755 ft/min (POH 700), takeoff roll 322 m (POH 271 m). Fixed gear.
-- Not done: radios and clock are static; the yoke and pedals do not move; the player cannot recolor the 3D model.
+- C172 extras (2026-12-08): yoke, pedals, throttle, clock and engine gauges move. The panel's registration placard now reads XB-CMX. Engine temperatures, oil, fuel, vacuum and amps show fixed ESTIMATED mid-range values (those systems are not simulated). Radios stay blank. The player cannot recolor the 3D models (proposal pending).
+- P-51D model: zaretto/p51d at commit bf94556c (2018), 242k triangles, 2.9 MB. Plain bare-metal livery, no markings. Source files in `third_party/flightgear/p51d/` (GPL); rebuilding from them gives the same model. Its model frame is the JSBSim frame, so the center of gravity, wheels, wing tips and pilot view come straight from `p51d-jsbsim.xml` and `Sim/views.xml` (the model's wheels sit within 6 cm of the JSBSim contact points). Three-point attitude is now 13.7° (was an estimated 11°).
+- P-51D moving parts: airspeed (mph), altimeter, attitude (roll), turn and bank, vertical speed, directional gyro, remote and magnetic compass, tachometer, manifold pressure (ESTIMATED, 12 to 61 inHg with power), G meter, clock, engine gauges (fixed ESTIMATED values), stick, pedals, throttle, flaps, ailerons, elevator, rudder, gear and gear doors. The gear takes 7 s (ESTIMATED) to move on the model; the flight model still switches at once. FlightGear's P-51 drives the rudder with JSBSim's sign (+1 = trailing edge left), handled by its own property.
+- Checked headless: rests on its wheels at 13.7° (not crashed); cockpit view from the pilot's eye; gear retracts; flaps lower; surface signs checked from the animation data (left aileron down on a right roll, elevator up on a pull, rudder right on a right pedal).
+- The converter now also reads Windows-style texture paths and AC3D files that promise more objects than they hold (as FlightGear does).
 
 ### Planned next: Google Photorealistic 3D Tiles on High (user said yes 2026-12-08)
 - CesiumJS 1.148 has `createGooglePhotorealistic3DTileset()`; with no Google key it loads through Cesium ion (our token). Its default cache is 1.5 GB plus 1 GB overflow: must be set far lower.
 - Cesium's free plan: about 1,000 tileset starts a month for all visitors together, non-commercial use only (Cesium pricing page and forum; re-check before building).
 - Work it brings: the tiles replace the globe surface, so ground height for the physics, runway markings and lights, and the fog material (it is on the globe) need another source or a rework.
 
-### Code-built cockpit (2026-12-08, built, not committed)
+### Code-built cockpit (2026-12-08, built, deployed)
 - The cockpit camera now shows a cockpit made in code (`src/globe/cockpit.ts`): glare shield, panel, side walls, window posts and roof (jets) or canopy rails and windscreen frame (fighters). Sizes are placed around each aircraft's eye point: estimated, not from drawings.
 - Live instruments on the panel, redrawn 10 times a second. CJ3 and A320: a display in front of each seat (same picture as the HUD instruments) and a center box with thrust, N1, flaps, gear and autopilot. P-47 and P-51: six round gauges (airspeed in mph, attitude, altimeter, power, heading, climb).
 - Fighters keep their real nose and wings in view; the fuselage slice around the seat is hidden from the cockpit so the panel shows inside it. The propeller disc is hidden from the cockpit.
@@ -50,14 +54,14 @@ After comparing with MSFS 2024 screenshots (user decisions 2026-12-08: MSFS-styl
 - Checked headless (CJ3, A320, P-51 at 1280 x 720): the panel and view ahead both show. The touch button bar covers the bottom edge of the panel.
 - Not measured: the cost of the 10 Hz panel upload on the iPad.
 
-### Gaps closed and Phase 8 (2026-12-08, built, not committed)
+### Gaps closed and Phase 8 (2026-12-08, built, deployed)
 - iPad autopilot: purple HDG -5/+5, ALT -500/+500, SPD -5/+5 buttons appear in the touch bar while the autopilot is on. Checked headless (buttons show, HDG +5 moves the target 5°).
 - Offline and no-terrain start. Two old bugs found: when World Terrain fails (offline, bad token) Cesium leaves no terrain provider and draws no globe; and a failed imagery layer never becomes ready, which also stops the globe drawing. Now: a failed terrain falls back to the smooth globe, failed imagery layers are removed (dull green-brown base color), and a spawn uses ground height 0 with the airport elevation as the sea-level offset (altitude and air density stay right). Spawn takes 0.03 s instead of about 60 s. Checked headless with the built site and its service worker: opened with the network off, spawned at MMUN, took off, no errors, no false hard landing.
 - QNH: the METAR altimeter setting (else Open-Meteo sea-level pressure, else 1013.25) scales air pressure and density. Shown in the HUD. Values outside 850-1100 hPa are ignored.
 - README: an "iPad, no setup" section first; the developer setup was run on a clean copy of the working tree (npm ci, 97 tests, build, dev server, token prompt): all worked. Not yet tried by a non-expert.
 - Instruments (Phase 8): speed tape (IAS, red band below the estimated 1 g stall speed for the current flaps and above Vmo), horizon, altitude tape (est. MSL) with vertical speed, heading strip (true). Magenta marks are autopilot targets. Drawn sharp on Retina. Smaller on screens under 1260 px wide so it clears the side panels on an iPad in landscape (checked at 1180 x 820).
 - Runway lights (Phase 8, generic): edge lights at most 60 m apart, threshold/end bars green toward the approach and red toward the runway, on from about sunset (sun under 3°) or visibility under 5 km. The PAPI is always on. Checked headless at night: 346 lights on at MMMX, colors right from both sides.
-- City lights (Phase 8): NASA Black Marble on the night side, Medium and High only. Not seen yet (needs a real ion token; see "Needs the user" 5).
+- City lights (Phase 8): NASA Black Marble, Medium and High only. The user added the asset on 2026-12-08, and the lights then covered Mexico City in white in daylight: Cesium ignores a layer's dayAlpha/nightAlpha when terrain has vertex normals. Fixed (not yet deployed): the layer's alpha now follows the sun at the aircraft (full below -4 degrees, off above +2). Night look not yet checked by the user.
 - Animated ocean (Phase 8): terrain water mask requested, waves on Medium and High. Not seen yet (needs real terrain).
 - Cockpit head motion (Phase 8): the eye sinks a little under G and leans against sideways force. The G readout now shows 1.0 on the ground (it showed 0.0).
 - Clouds at the edges only (Phase 8): not built. Measured headless on Medium and High, 60 s at 250 kt through broken clouds (5 rebuilds): no slow frame at any rebuild (worst 16.8 ms). Re-check on the iPad.
@@ -72,7 +76,8 @@ After comparing with MSFS 2024 screenshots (user decisions 2026-12-08: MSFS-styl
 5. Offline: `npm run build && npm run preview`, open it once, then turn Wi-Fi off and reload. It opens, the status says "No terrain (offline?)", and you can fly.
 6. HUD: after spawning, the menu folds to "Cielo MX ▸ menu (H)"; H opens and closes it. Instruments bottom-left, readouts bottom-right; far airports no longer labeled on the horizon.
 7. Cockpit: spawn the A320 and P-51, press C until CAM COCKPIT. A320: two displays and a center box. P-51: six gauges, the nose ahead. Drag to look around.
-8. Cessna 172 (the default now): spawn on the runway, chase view, then look from the side (C to tower): registration XB-CMX. Press C to the cockpit: a real 172 panel, no HUD instrument display. Take off: the airspeed, altimeter and climb needles move, the tachometer rises with throttle. Bank: the attitude ball tilts and the turn coordinator's airplane banks. Back to chase: ailerons, elevator and rudder move with the controls; flaps move with F.
+8. P-51D: spawn on the runway: tail down, on its wheels. Cockpit: canopy frame, gunsight, panel below (drag down to see it). In the air press G: the gear folds over about 7 s. Stick and pedals move with the controls.
+9. Cessna 172 (the default now): spawn on the runway, chase view, then look from the side (C to tower): registration XB-CMX. Press C to the cockpit: a real 172 panel, no HUD instrument display. Take off: the airspeed, altimeter and climb needles move, the tachometer rises with throttle. Bank: the attitude ball tilts and the turn coordinator's airplane banks. Back to chase: ailerons, elevator and rudder move with the controls; flaps move with F.
 iPad: touch the AP button in the air, the purple buttons appear above the others; check the HUD does not cover the map. In the cockpit, check the panel stays smooth.
 
 ### Phase 5: aircraft, sounds, autopilot (built)
@@ -169,7 +174,6 @@ Not done / limits: the live Worker path could not be tested end to end because o
 
 ## To revisit later
 - Fog: user says "okish" (2026-12-07). Revisit look and strength (FOG_GAIN, fog color, sky tint, layer depth), night behavior, clouds inside fog.
-- Pressure (METAR altimeter) is not used for altitude or air density.
 - Weather proxy (Cloudflare Worker) is live; METAR/TAF/PIREP on the deployed site not yet checked by the user.
 
 ## Phase 3 (live weather and turbulence)

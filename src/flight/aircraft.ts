@@ -46,9 +46,6 @@ const LB = 0.45359237, FT2 = 0.09290304, FT = 0.3048;
 
 
 const HP = 745.7;
-// Body z of a wheel that touches the ground when the aircraft rests at pitch theta with its center of gravity hM above the
-// ground (tail-draggers): ground "down" distance of a body point is z cos(theta) - x sin(theta).
-const restZ = (x: number, hM: number, theta: number) => (hM + x * Math.sin(theta)) / Math.cos(theta);
 
 // Airbus A320neo, the airliner of the brief (and the real flight in Fly Alongside).
 // VERIFIED:
@@ -133,12 +130,20 @@ export const C172: AircraftConfig = {
 //   takeoff power 1,490 hp, propeller 11 ft 2 in (https://mustangsmustangs.com/p-51/variants/p51k).
 // ESTIMATED: weight 9,700 lb; full throttle = 1,490 hp held to about 25,000 ft (two-stage supercharger, simplified; war
 //   emergency power not modeled); the source's stall speed is taken as gear and flaps down (FULL CLmax 1.66); dive and Mach
-//   limits; flap detents; control rates; gear geometry; 11 degree three-point attitude.
-const P51_REST = 11 * Math.PI / 180, P51_H = 1.9;
+//   limits; flap detents; control rates.
+// 3D model, gear and eye: FlightGear p51d (zaretto/p51d, GPL-2.0, commit bf94556c). Its model frame is the JSBSim structural
+//   frame (p51d-jsbsim.xml: VRP at 0,0,0, inches, x aft, z up); the model's wheels sit within 6 cm of JSBSim's contact points.
+//   Empty-weight CG (98, 0, -9) in; main wheels (75.25, +-72, -85); tail wheel (270.2, 0, -37.5); wing tips (103, +-217.5,
+//   -11.5); pilot view (Sim/views.xml) 3.29 m aft, 0.675 m up. Belly points measured on the model (cowl, oil radiator scoop).
+const IN = 0.0254, P51_CG: [number, number] = [98 * IN, -9 * IN];
+const p51Body = (x: number, y: number, z: number): [number, number, number] => [P51_CG[0] - x * IN, y * IN, P51_CG[1] - z * IN];
+const P51_MAIN = p51Body(75.25, 72, -85), P51_TAIL = p51Body(270.2, 0, -37.5);
+const P51_REST = Math.atan2(P51_MAIN[2] - P51_TAIL[2], P51_MAIN[0] - P51_TAIL[0]); // three-point attitude, about 13.7 degrees
 export const P51: AircraftConfig = {
   id: 'p51', name: 'North American P-51D Mustang', short: 'P-51D', autopilot: false, vappKt: 105, cylinders: 12,
   prop: { powerW: 1490 * HP, sigmaCrit: 0.448, diaM: (11 + 2 / 12) * FT, eff: 0.8 },
-  view: { eye: [-0.3, 0, -1.0], chase: [-20, 0, -5] },
+  view: { eye: [P51_CG[0] - 3.28972, 0, P51_CG[1] - 0.675], chase: [-20, 0, -5] },
+  model: { url: 'models/p51d.glb', cg: P51_CG, interior: true, hideInside: ['PropellerDisk'] },
   shape: { len: 9.83, r: 0.65, span: 11.28, chord: 2.0, sweepDeg: 0, wingX: 0.6, wingZ: 0.45, engines: 'nose', tTail: false, finH: 1.6, accent: '#c62828', body: '#c3c9cf' },
   massKg: 9700 * LB, wingAreaM2: 235 * FT2, wingspanM: 37 * FT, wingZ: 0.45,
   cl0: 0.15, clAlpha: 4.9, clMax: 1.5, cd0: 0.0165, oswald: 0.8, cyBeta: 0.6,
@@ -148,8 +153,9 @@ export const P51: AircraftConfig = {
   vmoKt: 439, mmo: 0.75,
   nMax: 6, nMin: -3,
   ctrl: { alphaRange: 0.2, kAlpha: 3.5, pitchRate: 0.6, rollRate: 1.5, yawRate: 0.5, qRef: 0.5 * 1.225 * 55 * 55, groundPitchRate: 0.22, steerRate: 0.6 },
-  gear: { wheels: [[-4.3, 0, restZ(-4.3, P51_H, P51_REST)], [0.9, -1.8, restZ(0.9, P51_H, P51_REST)], [0.9, 1.8, restZ(0.9, P51_H, P51_REST)]],
-    belly: [[2.5, 0, 0.9], [-4.5, 0, 0.7]], tips: [[0.4, -5.6, 1.0], [0.4, 5.6, 1.0]], cgHeightM: P51_H, restPitchRad: P51_REST },
+  gear: { wheels: [P51_TAIL, [P51_MAIN[0], -P51_MAIN[1], P51_MAIN[2]], P51_MAIN],
+    belly: [[1.5, 0, 0.68], [-1.67, 0, 0.91], [-4.2, 0, 0.3]], tips: [p51Body(103, -217.5, -11.5), p51Body(103, 217.5, -11.5)],
+    cgHeightM: P51_MAIN[2] * Math.cos(P51_REST) - P51_MAIN[0] * Math.sin(P51_REST), restPitchRad: P51_REST },
   limits: { hardLandingMps: 3.0, crashSinkMps: 5.0, tailStrikeRad: P51_REST },
   brakeMu: 0.35, rollMu: 0.03,
 };

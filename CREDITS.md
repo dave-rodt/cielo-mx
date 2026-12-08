@@ -13,7 +13,7 @@
 | OpenStreetMap tiles | 2D map | ODbL, tile usage policy (attribution, no prefetch, no offline) | https://operations.osmfoundation.org/policies/tiles/ |
 | Leaflet 1.9.4 | 2D map library | BSD-2-Clause | https://leafletjs.com |
 | A320neo specifications | Flight model | Facts, cited in src/flight/aircraft.ts | Airbus Aircraft Characteristics A320 (2023-05), EASA TCDS A.064 and E.110 |
-| P-51D specifications | Flight model | Facts, cited in src/flight/aircraft.ts | Wright Field and NAA test reports at wwiiaircraftperformance.org, warbirdsresourcegroup.org, mustangsmustangs.com |
+| P-51D specifications | Flight model (geometry from the FlightGear JSBSim file, see below) | Facts, cited in src/flight/aircraft.ts | Wright Field and NAA test reports at wwiiaircraftperformance.org, warbirdsresourcegroup.org, mustangsmustangs.com |
 | Airline codes | Flight number lookup | Facts | Wikipedia, List of airlines of Mexico (checked 2026-12-08) |
 | adsb.lol route files (VRS standing data) | Scheduled route of a followed flight | Served by adsb.lol, shown as "scheduled" | https://vrs-standing-data.adsb.lol/routes/ |
 | Sounds | Engine, wind, warnings | Synthesized in code (no recordings) | src/audio/sound.ts |
@@ -22,6 +22,7 @@
 | ICAO Annex 14 Vol I (9th ed., 2022) | Runway light spacing and colors | Facts, cited in src/globe/runway.ts | https://www.bazl.admin.ch/dam/en/sd-web/PzvzqQpFptul/an14_v1_cons.pdf |
 | NWS pressure altitude formula | QNH in air density, self-check | Facts, cited in src/flight/atmosphere.ts | https://www.weather.gov/media/epz/wxcalc/pressureAltitude.pdf |
 | FlightGear Cessna 172P 3D model (exterior and cockpit) | public/models/c172p.glb | GPL-2.0. Source files in third_party/flightgear/c172p/ | https://github.com/c172p-team/c172p, commit 66ae50bd (2026-11-24). Authors: David Megginson, Gilberto Agostinho, Wayne Bragg, Juan Vera del Campo and the c172p team (full list in third_party/flightgear/c172p/c172p-set.xml and Thanks) |
+| FlightGear P-51D Mustang 3D model (exterior and cockpit) | public/models/p51d.glb; CG, gear and eye points in src/flight/aircraft.ts | GPL-2.0. Source files in third_party/flightgear/p51d/ | https://github.com/zaretto/p51d, commit bf94556c (2018-04-15). Authors: Jim Wilson, Jon Berndt, Hal V. Engel, onox |
 
 ## GPL model files
 The app code is MIT. The converted aircraft models are GPL-2.0, because their FlightGear sources are. They are separate files that the app loads at run time. Each model ships with its source: the original AC3D, XML and texture files in `third_party/flightgear/<aircraft>/`, plus the converter (`scripts/fg2gltf.py`) and its settings (`scripts/fg/<aircraft>.json`). Anyone may rebuild or change them under the GPL.

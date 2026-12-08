@@ -22,13 +22,22 @@ describe('3D model animation steps', () => {
     expect(Cesium.Matrix4.getTranslation(move, new Cesium.Cartesian3()).y).toBeCloseTo(0.5);
   });
 
-  it('the C172 model carries its moving gauges and control surfaces', () => {
-    const b: Uint8Array = readFileSync('public/models/c172p.glb'), n = new DataView(b.buffer, b.byteOffset).getUint32(12, true);
+  const props = (file: string) => {
+    const b: Uint8Array = readFileSync(file), n = new DataView(b.buffer, b.byteOffset).getUint32(12, true);
     const nodes: { name: string; extras?: { anim?: string } }[] = JSON.parse(new TextDecoder().decode(b.subarray(20, 20 + n))).nodes;
-    const props = new Set(nodes.flatMap(nd => nd.extras?.anim ? (JSON.parse(nd.extras.anim) as AnimStep[]).map(s => s.p) : []));
-    for (const p of ['fdm/jsbsim/velocities/vias-kts', 'instrumentation/altimeter/indicated-altitude-ft', 'instrumentation/attitude-indicator/indicated-roll-deg',
+    return new Set(nodes.flatMap(nd => nd.extras?.anim ? (JSON.parse(nd.extras.anim) as AnimStep[]).map(s => s.p) : []));
+  };
+  it('the C172 model carries its moving gauges, yoke and control surfaces', () => {
+    const p = props('public/models/c172p.glb');
+    for (const k of ['fdm/jsbsim/velocities/vias-kts', 'instrumentation/altimeter/indicated-altitude-ft', 'instrumentation/attitude-indicator/indicated-roll-deg',
       'instrumentation/heading-indicator/indicated-heading-deg', 'instrumentation/vertical-speed-indicator/indicated-speed-fpm-final',
-      'instrumentation/turn-indicator/indicated-turn-rate', 'engines/engine[2]/rpm', 'surface-positions/elevator-pos-norm', 'surface-positions/rudder-pos-norm'])
-      expect(props).toContain(p);
+      'instrumentation/turn-indicator/indicated-turn-rate', 'engines/engine/rpm', 'controls/flight/aileron', 'surface-positions/elevator-pos-norm',
+      'surface-positions/rudder-pos-norm', 'instrumentation/clock/local-sec']) expect(p).toContain(k);
+  });
+  it('the P-51D model carries its gauges, stick, gear and control surfaces', () => {
+    const p = props('public/models/p51d.glb');
+    for (const k of ['instrumentation/airspeed-indicator/ias-mph', 'instrumentation/altimeter/indicated-altitude-ft', 'engines/engine/mp-osi',
+      'controls/flight/aileron', 'controls/flight/elevator', 'fdm/jsbsim/fcs/rudder-cmd-norm', 'gear/gear[1]/position-norm',
+      'surface-positions/flap-pos-norm']) expect(p).toContain(k);
   });
 });

@@ -26,24 +26,51 @@ export function stepValue(s: AnimStep, v: number): number {
   return x;
 }
 
-const KT = 1.94384, FT = 3.28084, FPM = 196.85, DEG = 180 / Math.PI;
-// What the cockpit gauges and control surfaces show, by FlightGear property name.
-export function gaugeValues(m: FlightModel, inp: ControlInput, apHdgRad: number | null): Record<string, number> {
-  const e = eulerFromQ(m.q), o = m.out, [, q, r] = m.rates;
+const KT = 1.94384, MPH = 2.23694, FT = 3.28084, FPM = 196.85, DEG = 180 / Math.PI;
+// ESTIMATED readings for systems the simulator does not model (engine temperatures and pressures, fuel, vacuum, electrics),
+// so those gauges sit in a normal-looking range instead of at zero. Rough mid-range values, not taken from a source.
+const TYPICAL: Record<string, number> = {
+  'engines/active-engine/indicated-oil-pressure-psi': 60, 'engines/active-engine/indicated-oil-final-temperature-degf': 180,
+  'consumables/fuel/tank[0]/indicated-level-gal_us': 18, 'consumables/fuel/tank[1]/indicated-level-gal_us': 18,
+  'systems/vacuum/suction-inhg': 5, 'systems/electrical/amps': 5,
+  'fdm/jsbsim/systems/engine/coolant-temp-degC': 100, 'fdm/jsbsim/systems/engine/oil-temp-degC': 75,
+  'fdm/jsbsim/systems/engine/oil-pressure-psi': 70, 'fdm/jsbsim/systems/engine/fuel-pump-psi': 16,
+  'fdm/jsbsim/systems/hydraulic/pressure': 1000, 'fdm/jsbsim/systems/Ox/pressure': 400,
+};
+// What the cockpit gauges and moving parts show, by FlightGear property name (aircraft-specific names are renamed to these
+// by the converter's "rename" config). oatC: outside air temperature; localSec: local solar time of day in seconds.
+export function gaugeValues(m: FlightModel, inp: ControlInput, apHdgRad: number | null, env: { oatC: number; localSec: number }): Record<string, number> {
+  const e = eulerFromQ(m.q), o = m.out, [, q, r] = m.rates, hdg = ((e.psi * DEG) % 360 + 360) % 360;
   const turnRate = (q * Math.sin(e.phi) + r * Math.cos(e.phi)) / Math.max(0.1, Math.cos(e.theta)); // heading change, rad/s
   return {
+    ...TYPICAL,
     'fdm/jsbsim/velocities/vias-kts': o.ias * KT,
+    'instrumentation/airspeed-indicator/ias-mph': o.ias * MPH,
     'instrumentation/altimeter/indicated-altitude-ft': (m.h + m.mslOffset) * FT, // the same altitude as the instrument display
     'instrumentation/vertical-speed-indicator/indicated-speed-fpm-final': o.vsMps * FPM,
+    'instrumentation/vertical-speed-indicator/indicated-speed-fpm': o.vsMps * FPM,
     'instrumentation/attitude-indicator/indicated-pitch-deg': e.theta * DEG,
     'instrumentation/attitude-indicator/indicated-roll-deg': e.phi * DEG,
-    'instrumentation/heading-indicator/indicated-heading-deg': e.psi * DEG,
+    // Headings are true (no magnetic variation), as on the instrument display.
+    'instrumentation/heading-indicator/indicated-heading-deg': hdg,
+    'instrumentation/magnetic-compass/indicated-heading-deg': hdg,
+    'instrumentation/magnetic-compass/indicated-heading-deg-final': hdg,
+    'instrumentation/remote-compass-indicator/indicated-heading-deg': hdg,
     'autopilot/settings/heading-bug-deg': (apHdgRad ?? 0) * DEG,
     'instrumentation/turn-indicator/indicated-turn-rate': clamp(turnRate * DEG / 3, -2.5, 2.5), // 1 = standard rate, 3 deg/s
     // The ball hangs along the felt gravity, at atan(ny / nz). FlightGear turns it 5.729 degrees per unit: 10 units per radian.
     'instrumentation/slip-skid-ball/indicated-slip-skid': clamp(10 * Math.atan2(o.ny, Math.max(0.1, o.nz)), -2.5, 2.5),
-    'engines/engine[2]/rpm': pistonRpm(m.thrustFrac),
+    'accelerations/pilot/z-accel-fps_sec[0]': -o.nz * 32.174, // G meter: FlightGear's pilot z is up-negative, ft/s²
+    'instrumentation/clock/local-sec': env.localSec,
+    'environment/temperature-degc': env.oatC,
+    'engines/engine/rpm': pistonRpm(m.thrustFrac),
+    // ESTIMATED manifold pressure (inHg): about 12 at idle to 61 at full power (P-51D military power), not from an engine model.
+    'engines/engine/mp-osi': 12 + 49 * m.thrustFrac,
     // FlightGear signs: +1 aileron rolls right, +1 elevator pushes the nose down, +1 rudder yaws right.
+    'controls/flight/aileron': inp.ail, 'controls/flight/elevator': -inp.elev, 'controls/flight/rudder': inp.rud,
+    'controls/engines/engine[0]/throttle': inp.throttle,
+    // JSBSim's rudder sign is the other way (+1 moves the trailing edge left); FlightGear negates the pedals when it feeds it.
+    'fdm/jsbsim/fcs/rudder-cmd-norm': -inp.rud,
     'surface-positions/left-aileron-pos-norm': inp.ail,
     'surface-positions/right-aileron-pos-norm': inp.ail,
     'surface-positions/elevator-pos-norm': -inp.elev,
@@ -63,10 +90,12 @@ export function stepMatrix(s: AnimStep, x: number, out: Cesium.Matrix4) {
 }
 
 interface Part { name: string; steps: AnimStep[]; node?: Cesium.ModelNode; m: Cesium.Matrix4 }
+const GEAR_S = 7; // seconds for the gear to move up or down on the 3D model (ESTIMATED; the flight model switches at once)
 
 export class AircraftModel {
   private model: Cesium.Model | null = null; private gone = false; private parts: Part[] = []; private hide: Cesium.ModelNode[] = [];
   private matrix = new Cesium.Matrix4(); private fix: Cesium.Matrix4;
+  private gear = -1; private last = 0; // gear position 0 (up) to 1 (down); -1 until the first frame
   constructor(private scene: Cesium.Scene, private spec: ModelSpec) {
     const [cx, cz] = spec.cg;
     this.fix = new Cesium.Matrix4(-1, 0, 0, cx, 0, 1, 0, 0, 0, 0, -1, cz, 0, 0, 0, 1); // row-major: body = (cx - x, y, cz - z)
@@ -93,12 +122,16 @@ export class AircraftModel {
     if (this.gone) m.destroy(); else this.model = this.scene.primitives.add(m);
   }
   // values: gaugeValues(); without them the moving parts stay where they are.
-  update(m: Cesium.Matrix4, _gearDown: boolean, visible: boolean, inside: boolean, values?: Record<string, number>) {
+  update(m: Cesium.Matrix4, gearDown: boolean, visible: boolean, inside: boolean, values?: Record<string, number>) {
     if (!this.model) return;
+    const now = performance.now(), dt = Math.min(0.1, (now - this.last) / 1000), down = gearDown ? 1 : 0; this.last = now;
+    this.gear = this.gear < 0 ? down : this.gear + clamp(down - this.gear, -dt / GEAR_S, dt / GEAR_S);
     Cesium.Matrix4.multiply(m, this.fix, this.matrix);
     this.model.modelMatrix = this.matrix; this.model.show = visible;
     for (const n of this.hide) n.show = !inside;
     if (!visible || !values) return;
+    for (const i of [0, 1, 2]) values[`gear/gear[${i}]/position-norm`] = this.gear;
+    values['gear/inner-doors'] = this.gear > 0 && this.gear < 1 ? 1 : 0; // P-51D: the inner doors open only while the gear moves
     for (const p of this.parts) {
       if (!p.node) continue;
       Cesium.Matrix4.clone(Cesium.Matrix4.IDENTITY, p.m);

@@ -1,0 +1,84 @@
+<?xml version="1.0"?>
+<PropertyList>
+
+ <path>p51d-jw-attitude.ac</path>
+
+ <animation>
+  <type>material</type>
+  <object-name>Face</object-name>
+  <object-name>bezelinside</object-name>
+  <emission>
+    <factor-prop>/controls/lighting/instruments-norm</factor-prop>
+    <red>0.35</red>
+    <green>0.35</green>
+    <blue>0.4</blue>
+  </emission>
+ </animation>
+
+ <animation>
+  <type>material</type>
+  <object-name>bezeloutside</object-name>
+  <object-name>bezelBase</object-name>
+  <object-name>plate</object-name>
+  <emission>
+    <factor-prop>/controls/lighting/cabin-norm</factor-prop>
+    <red>0.2</red>
+    <green>0.1</green>
+    <blue>0.1</blue>
+  </emission>
+ </animation>
+
+ <animation>
+  <type>rotate</type>
+  <object-name>Face</object-name>
+  <property>/instrumentation/attitude-indicator/indicated-roll-deg</property>
+  <center>
+     <x-m>0.00</x-m>
+     <y-m>-0.005</y-m>
+     <z-m>-0.0</z-m>
+  </center>
+  <axis>
+   <x>1</x>
+   <y>0</y>
+   <z>0</z>
+  </axis>
+ </animation>
+
+    <animation>
+        <type>rotate</type>
+        <object-name>OnOffKnob</object-name>
+        <property>/instrumentation/attitude-indicator/serviceable</property>
+        <factor>60.0</factor>
+        <axis>
+            <x>-1</x>
+        </axis>
+        <center>
+            <x-m> 0.000</x-m>
+            <y-m> 0.041</y-m>
+            <z-m>-0.045</z-m>
+        </center>
+    </animation>
+
+    <animation>
+        <type>pick</type>
+        <object-name>OnOffKnob</object-name>
+        <action>
+            <button>0</button>
+            <repeatable>false</repeatable>
+            <binding>
+                <command>property-toggle</command>
+                <property>/instrumentation/attitude-indicator/serviceable</property>
+            </binding>
+        </action>
+        <hovered>
+            <binding>
+                <command>set-tooltip</command>
+                <tooltip-id>ai-knob</tooltip-id>
+                <mapping>on-off</mapping>
+                <label>Enable/disable AI: %s</label>
+                <property>/instrumentation/attitude-indicator/serviceable</property>
+            </binding>
+        </hovered>
+    </animation>
+
+</PropertyList>

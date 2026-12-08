@@ -79,20 +79,28 @@ function startRenderLoop(viewer: Cesium.Viewer) {
 }
 
 // City lights at night: NASA Black Marble "Earth at Night", 500 m resolution, Cesium ion asset 3812 (Cesium 1.148.1
-// createDefaultImageryProviderViewModels.js). Drawn only on the night side: ImageryLayer dayAlpha 0, nightAlpha 1, which
-// "only takes effect when Globe#enableLighting is true" (https://cesium.com/learn/cesiumjs/ref-doc/ImageryLayer.html).
+// createDefaultImageryProviderViewModels.js). Cesium's own dayAlpha / nightAlpha do nothing here: they apply only under
+// ENABLE_DAYNIGHT_SHADING, which Cesium uses only for terrain without vertex normals (GlobeSurfaceShaderSet.js, GlobeFS.glsl),
+// and we request normals for slope shading. So the layer's alpha follows the sun at the aircraft (setCityLightsSun).
 // The ion account may need "Earth at Night" added from the Asset Depot to My Assets; without access the layer just fails. Cesium lights the night side
 // at 30% (GlobeFS.glsl: lambert * 0.9 + 0.3 with vertex normals), so brightness 3 brings the lights back to about full (taste value).
 // Created on first use (Medium and High), hidden on Low.
 let nightLayer: Cesium.ImageryLayer | null = null, nightFailed = false;
 function setCityLights(viewer: Cesium.Viewer, on: boolean) {
   if (on && !nightLayer && !nightFailed) {
-    const l = nightLayer = Cesium.ImageryLayer.fromProviderAsync(Cesium.IonImageryProvider.fromAssetId(3812), { dayAlpha: 0, nightAlpha: 1, brightness: 3 });
+    const l = nightLayer = Cesium.ImageryLayer.fromProviderAsync(Cesium.IonImageryProvider.fromAssetId(3812), { alpha: nightAlpha, brightness: 3 });
     // Offline or no access: no city lights. A failed layer must go, or the globe stops drawing (see createViewer).
     l.errorEvent.addEventListener(() => { viewer.imageryLayers.remove(l); nightLayer = null; nightFailed = true; });
     viewer.imageryLayers.add(l);
   }
   if (nightLayer) nightLayer.show = on;
+}
+// Lights fade in from sun +2 degrees to -4 degrees (taste values, around sunset). ponytail: one alpha for the whole layer, from the
+// sun at the aircraft, so the night side is not lit separately when the whole Earth is in view; a per-pixel fade needs a custom shader.
+let nightAlpha = 0;
+export function setCityLightsSun(sunElevDeg: number) {
+  nightAlpha = Math.min(1, Math.max(0, (2 - sunElevDeg) / 6));
+  if (nightLayer) nightLayer.alpha = nightAlpha;
 }
 
 export function applyPreset(viewer: Cesium.Viewer, name: PresetName) {

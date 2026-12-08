@@ -1,0 +1,92 @@
+<?xml version="1.0"?>
+<PropertyList>
+
+ <path>p51d-jw-remote.ac</path>
+
+ <animation>
+  <type>material</type>
+  <object-name>Face</object-name>
+  <object-name>Needle1</object-name>
+  <object-name>Needle2</object-name>
+  <emission>
+    <factor-prop>/controls/lighting/instruments-norm</factor-prop>
+    <red>0.35</red>
+    <green>0.35</green>
+    <blue>0.4</blue>
+  </emission>
+ </animation>
+
+ <animation>
+  <type>material</type>
+  <object-name>bezeloutside</object-name>
+  <object-name>bezelBase</object-name>
+  <object-name>knob</object-name>
+  <emission>
+    <factor-prop>/controls/lighting/cabin-norm</factor-prop>
+    <red>0.2</red>
+    <green>0.1</green>
+    <blue>0.1</blue>
+  </emission>
+ </animation>
+
+ <animation>
+  <type>rotate</type>
+  <object-name>Needle1</object-name>
+  <property>/instrumentation/remote-compass-indicator/indicated-heading-deg</property>
+  <axis>
+   <x>-1</x>
+   <y>0</y>
+   <z>0</z>
+  </axis>
+ </animation>
+
+ <animation>
+  <type>rotate</type>
+  <object-name>Needle2</object-name>
+  <property>/instrumentation/magnetic-compass/bookmark-heading-deg</property>
+  <axis>
+   <x>-1</x>
+   <y>0</y>
+   <z>0</z>
+  </axis>
+ </animation>
+
+    <animation>
+        <type>knob</type>
+        <drag-direction>horizontal</drag-direction>
+        <!-- Faster rate of change than the default -->
+        <drag-scale-px>4.0</drag-scale-px>
+        <shift-repeat type="int">5</shift-repeat>
+        <object-name>knob</object-name>
+        <property>/instrumentation/magnetic-compass/bookmark-heading-deg</property>
+        <factor>5.0</factor>
+        <axis>
+            <x>-1</x>
+        </axis>
+        <center>
+            <x-m> 0.00830</x-m>
+            <y-m>-0.03652</y-m>
+            <z-m>-0.03762</z-m>
+        </center>
+        <action>
+            <binding>
+                <command>property-adjust</command>
+                <property>/instrumentation/magnetic-compass/bookmark-heading-deg</property>
+                <factor>1</factor>
+                <min>0</min>
+                <max>360</max>
+                <wrap>true</wrap>
+            </binding>
+        </action>
+        <hovered>
+            <binding>
+                <command>set-tooltip</command>
+                <tooltip-id>mag-compass-knob</tooltip-id>
+                <mapping>heading</mapping>
+                <label>Remote compass bug: %3d</label>
+                <property>/instrumentation/magnetic-compass/bookmark-heading-deg</property>
+            </binding>
+        </hovered>
+    </animation>
+
+</PropertyList>

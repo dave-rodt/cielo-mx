@@ -5,6 +5,7 @@
 #          "skipModels": [regex on <name> or <path>, any depth], "skipObjects": [regex on AC3D object names],
 #          "keepNodes": [regex on object names kept as their own glTF node],
 #          "animProps": [FlightGear properties the app can drive],
+#          "rename": {aircraft-specific property: the standard FlightGear name the app drives},
 #          "skipTextranslate": true to leave out parts a textranslate animation scrolls (radio digits: blank without it)}
 # Rotate and translate animations on an animProps property are kept: the parts they move become glTF nodes "anim0",
 # "anim1"... whose extras.anim is a JSON list of steps, outermost first, in the glTF frame (y up):
@@ -113,12 +114,16 @@ def load_ac(path, world, names, xmls, skip_names=frozenset(), tex_dir=None):
         kind = line.split()[1]
         name, tex, rep, off, rot, loc, verts, surfs = '', None, (1, 1), (0, 0), Matrix.Identity(3), Vector((0, 0, 0)), [], []
         while True:
-            l = rd.next(); t = l.split()
+            l = rd.next()
+            if l is None: return  # some exporters promise more kids than the file holds; FlightGear stops at the end too
+            t = l.split()
             if t[0] == 'name': name = l[5:].strip().strip('"')
             elif t[0] == 'data':
                 n = int(t[1]); got = 0
                 while got < n: got += len(rd.lines[rd.i]) + 1; rd.i += 1
-            elif t[0] == 'texture': tex = os.path.join(here, l[8:].strip().strip('"'))
+            elif t[0] == 'texture':
+                tex = os.path.join(here, l[8:].strip().strip('"').replace('\\', '/'))
+                if not os.path.exists(tex): tex = os.path.join(here, os.path.basename(tex))  # like FlightGear, fall back to the file name
             elif t[0] == 'texrep': rep = (float(t[1]), float(t[2]))
             elif t[0] == 'texoff': off = (float(t[1]), float(t[2]))
             elif t[0] == 'rot': v = [float(x) for x in t[1:10]]; rot = Matrix((v[0:3], v[3:6], v[6:9])).transposed()
@@ -144,7 +149,10 @@ def load_ac(path, world, names, xmls, skip_names=frozenset(), tex_dir=None):
                     else:
                         o = build(name, [world @ AC_TO_FG @ m @ v for v in verts], surfs, mats, tex)
                         if o: parts.append({'o': o, 'names': set(names) | {name}, 'xmls': xmls, 'steps': []})
-                for _ in range(int(t[1])): obj(rd.next(), m, hidden, names + (name,))
+                for _ in range(int(t[1])):
+                    kid = rd.next()
+                    if kid is None: break
+                    obj(kid, m, hidden, names + (name,))
                 return
     obj(line, Matrix.Identity(4), False, tuple(names))
 
@@ -177,6 +185,7 @@ def anim_step(a, root, w):
     prop = (pe.text or '').strip()
     if pe.get('alias'):  # <property alias="../../params/x"/> points at <params><x> in the same file
         prop = (root.findtext(re.sub(r'^(\.\./)*/?', '', pe.get('alias'))) or '').strip()
+    prop = cfg.get('rename', {}).get(prop.lstrip('/'), prop)
     if prop.lstrip('/') not in ANIM_PROPS: return None
     num = lambda k: float(a.findtext(k)) if a.findtext(k) else None
     s = {'t': t[0], 'p': prop.lstrip('/')}
