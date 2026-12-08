@@ -1,6 +1,6 @@
 # Progress
 
-## Current phase: polish. Phase A (game screens, bcfaa39), Phase B (graphics, 012ef9b) and Phase C (A320neo 3D model, c4cd2af) Phase D (clouds, 564d1e3) and Phase E (aircraft lights, tyre smoke) built 2026-12-08. Next, in order: runway look, lighting finish (High), rain and snow; then Cesium OSM Buildings (needs the user's token in `.env` for testing). P-51D, C172 extras and the city lights fix deployed (commit a5b228b).
+## Current phase: polish. Phase A (game screens, bcfaa39), Phase B (graphics, 012ef9b) and Phase C (A320neo 3D model, c4cd2af) Phase D (clouds, 564d1e3) and Phase E (aircraft lights, tyre smoke, d021393) and Phase F (runway look) built 2026-12-08. Next, in order: lighting finish (High), rain and snow; then Cesium OSM Buildings (needs the user's token in `.env` for testing). P-51D, C172 extras and the city lights fix deployed (commit a5b228b).
 
 User decisions 2026-12-08: MSFS-like look (dark glass menus); commit and push at the end of each phase once the checks pass. Visual plan approved the same day: A320 from FlightGear (or a model rebuilt from its files), better clouds, aircraft lights, natural runways, lighting finish, rain and snow; OSM Buildings once the token is in `.env`.
 
@@ -29,6 +29,17 @@ User decisions 2026-12-08: MSFS-like look (dark glass menus); commit and push at
 - Gear, eye, belly and wingtip points re-measured on the model; the physics wheels now sit under the model's wheels. The pilot eye is FlightGear's captain view. Cockpit screens stay blank. The outer windshield hides from inside; the head-up display glass is left out.
 - The hangar card is now a render of this model (the drawing and its script are removed).
 - Fly Alongside still draws the followed flight as the simple placeholder: its real type is often not an A320.
+
+### Phase F: runway look (2026-12-08, built)
+- Each runway is one textured quad drawn on a canvas: asphalt, or concrete with slab joints (OurAirports surface "CON"), tone blotches and grain, rubber streaks from 100 to 900 m past each threshold, slightly worn paint. The surface is 10% see-through, so the satellite photo of the real runway shows faintly. All looks are taste values; markings are the same generic ICAO-style set as before.
+- The texture is mipmapped so far markings do not shimmer. This uses Cesium's internal Texture class (exported but not documented); without it the plain canvas is used.
+- Cost: one 4096x256 (or smaller) texture per runway of the selected airport, about 5 MB each with mipmaps.
+
+### Test steps for Phase F (Mac)
+1. Free Flight, Mexico City, on the runway, cockpit view: darker rubber streaks around the centerline ahead, the paint slightly speckled, no shimmer far down the runway.
+2. 5 NM final: the runway reads as a gray strip with markings as you get closer; the PAPI and edge lights sit at its sides.
+3. An airport with a concrete runway (OurAirports lists 7): lighter gray with slab joints.
+4. Night: the runway is dim, not glowing.
 
 ### Phase E: aircraft lights and tyre smoke (2026-12-08, built)
 - Lights on all three 3D models, at the positions in their FlightGear model files: red and green wingtip and white tail navigation lights, white strobes (A320, C172), red beacons (A320 top and bottom, C172 fin), landing lights (A320 wing roots and nose gear, C172 left wing, P-51D left wheel well).

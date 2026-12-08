@@ -1,6 +1,7 @@
 import * as Cesium from 'cesium';
 import type { Airport, Runway } from '../data/airports';
 import { terrainState } from './globe';
+import { mulberry32 } from '../weather/turbulence';
 
 // Runway surface, painted markings and PAPI lights for the selected airport.
 // GENERIC, not surveyed: OurAirports gives only the runway ends, width and displaced thresholds, so every runway gets
@@ -131,13 +132,70 @@ export function runwayFrame(r: Runway) {
   };
 }
 
+// Runway surface texture, one canvas per runway: x along the runway from end 0 (kx px per meter), y across from the left edge
+// (ky px per meter). Asphalt, or concrete (OurAirports "CON") with slab joints about 7.5 m apart (ESTIMATED). Tone blotches
+// and grain, rubber streaks in both touchdown zones, slightly worn paint, and 10% see-through so the satellite photo of the
+// real runway shows faintly. All looks are taste values.
+function runwayTexture(r: Runway, L: number, W: number): HTMLCanvasElement {
+  const NX = L > 2000 ? 4096 : 2048, NY = W > 40 ? 256 : 128, kx = NX / L, ky = NY / W, rnd = mulberry32(Math.round(L * 7 + W));
+  const c = document.createElement('canvas'); c.width = NX; c.height = NY;
+  const g = c.getContext('2d')!, concrete = /^CON/i.test(r.surface);
+  g.fillStyle = concrete ? '#8a8a86' : '#3d4047'; g.fillRect(0, 0, NX, NY);
+  const X = (s: number) => s * kx, Y = (cm: number) => (cm + W / 2) * ky;
+  if (concrete) {
+    g.fillStyle = 'rgba(40,40,40,0.35)';
+    for (let s = 0; s < L; s += 7.5) g.fillRect(X(s), 0, Math.max(1, 0.15 * kx), NY);
+    for (let cm = -W / 2 + 7.5; cm < W / 2; cm += 7.5) g.fillRect(0, Y(cm), NX, Math.max(1, 0.15 * ky));
+  }
+  // Paint: white with a speckled alpha (worn).
+  const wear = document.createElement('canvas'); wear.width = wear.height = 64;
+  const wg = wear.getContext('2d')!, wi = wg.createImageData(64, 64);
+  for (let i = 0; i < 64 * 64; i++) { wi.data[i * 4] = wi.data[i * 4 + 1] = wi.data[i * 4 + 2] = 236; wi.data[i * 4 + 3] = 255 * (0.72 + 0.28 * rnd() ** 0.5); }
+  wg.putImageData(wi, 0, 0); g.fillStyle = g.createPattern(wear, 'repeat')!;
+  for (const q of runwayMarkings(r, L)) { g.beginPath(); q.forEach(([s, cm], i) => i ? g.lineTo(X(s), Y(cm)) : g.moveTo(X(s), Y(cm))); g.closePath(); g.fill(); }
+  // Rubber: dark streaks from 100 to 900 m past each threshold, around the main gear tracks, densest near 300 m.
+  g.lineCap = 'round';
+  r.ends.forEach((e, i) => {
+    for (let k = 0; k < 420; k++) {
+      const a = e.displacedM + 100 + 800 * (rnd() * 0.6 + rnd() * 0.4) ** 1.6, len = 15 + rnd() * 70;
+      const cm = (rnd() < 0.5 ? -1 : 1) * (2 + rnd() * Math.min(5, W * 0.12)) + (rnd() - 0.5) * 2, s0 = i ? L - a : a, s1 = i ? s0 - len : s0 + len;
+      g.strokeStyle = `rgba(12,12,14,${0.05 + rnd() * 0.12})`; g.lineWidth = Math.max(1, (0.4 + rnd()) * ky);
+      g.beginPath(); g.moveTo(X(s0), Y(cm)); g.lineTo(X(s1), Y(cm + (rnd() - 0.5) * 0.6)); g.stroke();
+    }
+  });
+  // Tone: blotches (about 10 m) and grain (per pixel); alpha 0.9 for the surface, more for paint.
+  const img = g.getImageData(0, 0, NX, NY), d = img.data, BX = Math.ceil(L / 10) + 2, BY = Math.ceil(W / 10) + 2;
+  const blot = Array.from({ length: BX * BY }, () => rnd() - 0.5);
+  for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++) {
+    const u = x / kx / 10, v = y / ky / 10, i0 = Math.floor(u), j0 = Math.floor(v), fu = u - i0, fv = v - j0;
+    const b = (blot[j0 * BX + i0] * (1 - fu) + blot[j0 * BX + i0 + 1] * fu) * (1 - fv) + (blot[(j0 + 1) * BX + i0] * (1 - fu) + blot[(j0 + 1) * BX + i0 + 1] * fu) * fv;
+    const f = 1 + b * 0.22 + (rnd() - 0.5) * 0.1, k = (y * NX + x) * 4;
+    d[k] *= f; d[k + 1] *= f; d[k + 2] *= f;
+    d[k + 3] = 230 + 25 * Math.min(1, Math.max(0, (d[k] - 120) / 80));
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
 // Brightness of daylight surfaces (painted markings are not lit by Cesium): set from the sun, see setDaylight.
 const PAINT = new Cesium.Color(0.92, 0.92, 0.9, 1), ASPHALT = Cesium.Color.fromCssColorString('#3b3f46');
 const EDGE = Cesium.Color.fromCssColorString('#fff3d6'), GREEN = Cesium.Color.fromCssColorString('#46ff73'), RED = Cesium.Color.fromCssColorString('#ff3b30');
 
+// The canvas as a mipmapped texture, so markings far down the runway do not shimmer (Cesium's materials make textures without
+// mipmaps). ponytail: Texture and Sampler are Cesium internals (exported, not in the typings); if they go away this falls back
+// to the plain canvas, which shimmers at a distance.
+function runwayTextureFor(scene: Cesium.Scene, canvas: HTMLCanvasElement): unknown {
+  const Cz = Cesium as unknown as Record<string, any>, context = (scene as any).context; // eslint-disable-line @typescript-eslint/no-explicit-any
+  if (!Cz.Texture || !Cz.Sampler || !context) return canvas;
+  const t = new Cz.Texture({ context, source: canvas, sampler: new Cz.Sampler({ minificationFilter: Cesium.TextureMinificationFilter.LINEAR_MIPMAP_LINEAR,
+    magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR, maximumAnisotropy: Math.min(8, context.maximumTextureFilterAnisotropy ?? 1) }) });
+  t.generateMipmap();
+  return t;
+}
+
 export class RunwayView {
   private ground = new Cesium.PrimitiveCollection();
-  private paint: Cesium.Material[] = [];
+  private paint: Cesium.Material[] = []; private surfaces: Cesium.Material[] = [];
   private points = new Cesium.PointPrimitiveCollection();
   private labels: Cesium.LabelCollection;
   // PAPI units (setting = angle above which the unit shows white) and runway lights (kind). frame = its runway's frame.
@@ -167,8 +225,12 @@ export class RunwayView {
     const surfaces: Cesium.CorridorGeometry[] = [], marks: Cesium.PolygonGeometry[] = [];
     for (const r of a.runways) {
       const f = runwayFrame(r), W = r.widthM || 45;
-      surfaces.push(new Cesium.CorridorGeometry({ positions: [toCart(f.toDeg([0, 0])), toCart(f.toDeg([f.lengthM, 0]))], width: W, cornerType: Cesium.CornerType.MITERED }));
-      for (const q of runwayMarkings(r, f.lengthM)) marks.push(new Cesium.PolygonGeometry({ polygonHierarchy: new Cesium.PolygonHierarchy(q.map(p => toCart(f.toDeg(p)))) }));
+      if (mats) this.texturedRunway(r, f, W);
+      else {
+        // Fallback (no ground materials): flat asphalt and paint polygons.
+        surfaces.push(new Cesium.CorridorGeometry({ positions: [toCart(f.toDeg([0, 0])), toCart(f.toDeg([f.lengthM, 0]))], width: W, cornerType: Cesium.CornerType.MITERED }));
+        for (const q of runwayMarkings(r, f.lengthM)) marks.push(new Cesium.PolygonGeometry({ polygonHierarchy: new Cesium.PolygonHierarchy(q.map(p => toCart(f.toDeg(p)))) }));
+      }
       for (const u of papiUnits(r, f.lengthM)) {
         const [lat, lon] = f.toDeg([u.s, u.c]);
         this.lights.push({ lat, lon, groundH: null, setting: u.setting, s: u.s, frame: f,
@@ -197,8 +259,26 @@ export class RunwayView {
     this.removeListener = scene.preRender.addEventListener(() => this.updatePapi());
   }
 
+  // One textured quad per runway. stRotation turns the texture so s runs along the runway: unrotated, s points east; Cesium turns
+  // the texture space by stRotation clockwise (PolygonGeometry negates it, Geometry._textureCoordinateRotationPoints).
+  private texturedRunway(r: Runway, f: ReturnType<typeof runwayFrame>, W: number) {
+    const canvas = runwayTexture(r, f.lengthM, W), [n1, e1] = f.toDeg([f.lengthM, 0]), [n0, e0] = f.toDeg([0, 0]);
+    const hdg = Math.atan2((e1 - e0) * Math.cos(n0 * Math.PI / 180), n1 - n0); // clockwise from north
+    const material = new Cesium.Material({ translucent: true, fabric: { uniforms: { image: Cesium.Material.DefaultImageId, color: new Cesium.Color(1, 1, 1, 1) },
+      components: { diffuse: 'texture(image, materialInput.st).rgb * color.rgb', alpha: 'texture(image, materialInput.st).a' } } });
+    material.uniforms.image = runwayTextureFor(this.viewer.scene, canvas); // a texture is accepted here, not in the fabric
+    this.surfaces.push(material);
+    const corners: P[] = [[0, -W / 2], [f.lengthM, -W / 2], [f.lengthM, W / 2], [0, W / 2]];
+    this.ground.add(new Cesium.GroundPrimitive({ classificationType: Cesium.ClassificationType.TERRAIN,
+      geometryInstances: new Cesium.GeometryInstance({ geometry: new Cesium.PolygonGeometry({
+        polygonHierarchy: new Cesium.PolygonHierarchy(corners.map(p => { const [la, lo] = f.toDeg(p); return Cesium.Cartesian3.fromDegrees(lo, la); })),
+        stRotation: hdg - Math.PI / 2 }) }),
+      appearance: new Cesium.MaterialAppearance({ material, flat: true }) }));
+  }
+
   // Markings and asphalt are not lit by Cesium; dim them like the lit ground around them (see groundLight) so they do not glow at night.
   setDaylight(b: number) {
+    for (const m of this.surfaces) { const c = m.uniforms.color as Cesium.Color; c.red = c.green = c.blue = b; }
     if (this.paint.length !== 2) return;
     Cesium.Color.multiplyByScalar(ASPHALT, b, this.paint[0].uniforms.color); this.paint[0].uniforms.color.alpha = 1;
     Cesium.Color.multiplyByScalar(PAINT, b, this.paint[1].uniforms.color); this.paint[1].uniforms.color.alpha = 1;
@@ -247,5 +327,6 @@ export class RunwayView {
     this.removeListener();
     const scene = this.viewer.scene;
     scene.groundPrimitives.remove(this.ground); scene.primitives.remove(this.points); scene.primitives.remove(this.labels);
+    for (const m of this.surfaces) m.destroy(); // and their textures
   }
 }
