@@ -1,5 +1,6 @@
 import * as Cesium from 'cesium';
 import type { Airport, Runway } from '../data/airports';
+import { terrainState } from './globe';
 
 // Runway surface, painted markings and PAPI lights for the selected airport.
 // GENERIC, not surveyed: OurAirports gives only the runway ends, width and displaced thresholds, so every runway gets
@@ -92,6 +93,27 @@ export function papiUnits(r: Runway, lengthM: number): { s: number; c: number; s
   return out;
 }
 
+// Runway lights in the end-0 frame, GENERIC like the markings: edge lights 1 m outside both edges, evenly spaced at most 60 m apart
+// (ICAO Annex 14 Vol I, 9th ed. 2022, 5.3.9.6, instrument runways), and a bar of threshold/end lights across each (displaced)
+// threshold, about 3 m apart (estimated). Threshold lights show green toward the approach (5.3.10.9), end lights red toward the
+// runway (5.3.11.4); one fitting may serve as both (note to 5.3.11.1). Source copy: https://www.bazl.admin.ch/dam/en/sd-web/PzvzqQpFptul/an14_v1_cons.pdf
+// Simplified: no approach, centerline or touchdown zone lights; edge lights all white (the yellow caution zone is optional, 5.3.9.7).
+export type LightKind = 'edge' | 'bar0' | 'bar1';
+export function runwayLights(r: Runway, lengthM: number): { s: number; c: number; kind: LightKind }[] {
+  const W = r.widthM || 45, out: { s: number; c: number; kind: LightKind }[] = [];
+  const n = Math.ceil(lengthM / 60);
+  for (let i = 0; i <= n; i++) for (const sgn of [-1, 1]) out.push({ s: lengthM * i / n, c: sgn * (W / 2 + 1), kind: 'edge' });
+  const m = Math.max(2, Math.round(W / 3));
+  for (let j = 0; j <= m; j++) {
+    const c = -W / 2 + W * j / m;
+    out.push({ s: r.ends[0].displacedM, c, kind: 'bar0' }, { s: lengthM - r.ends[1].displacedM, c, kind: 'bar1' });
+  }
+  return out;
+}
+// A threshold bar shows green toward the approach (the eye is outside the runway, before that threshold) and red toward the
+// runway (the eye is past it: it marks the runway end). eyeS = the eye's distance along the runway in the end-0 frame.
+export const barGreen = (kind: 'bar0' | 'bar1', barS: number, eyeS: number) => kind === 'bar0' ? eyeS < barS : eyeS > barS;
+
 // Local flat frame at a point (WGS84 radii of curvature): meters north and east per degree.
 function metersPerDeg(latDeg: number): [number, number] {
   const a = 6378137, e2 = 0.00669437999014, s = Math.sin(latDeg * Math.PI / 180), w = 1 - e2 * s * s, r = Math.PI / 180;
@@ -111,13 +133,16 @@ export function runwayFrame(r: Runway) {
 
 // Brightness of daylight surfaces (painted markings are not lit by Cesium): set from the sun, see setDaylight.
 const PAINT = new Cesium.Color(0.92, 0.92, 0.9, 1), ASPHALT = Cesium.Color.fromCssColorString('#3b3f46');
+const EDGE = Cesium.Color.fromCssColorString('#fff3d6'), GREEN = Cesium.Color.fromCssColorString('#46ff73'), RED = Cesium.Color.fromCssColorString('#ff3b30');
 
 export class RunwayView {
   private ground = new Cesium.PrimitiveCollection();
   private paint: Cesium.Material[] = [];
   private points = new Cesium.PointPrimitiveCollection();
   private labels: Cesium.LabelCollection;
-  private lights: { pt: Cesium.PointPrimitive; lat: number; lon: number; groundH: number | null; setting: number }[] = [];
+  // PAPI units (setting = angle above which the unit shows white) and runway lights (kind). frame = its runway's frame.
+  private lights: { pt: Cesium.PointPrimitive; lat: number; lon: number; groundH: number | null; setting?: number; kind?: LightKind; s: number; frame: ReturnType<typeof runwayFrame> }[] = [];
+  private lightsOn = false;
   private removeListener: () => void;
   private sampling = false; private retryAt = 0;
   private carto = new Cesium.Cartographic();
@@ -146,9 +171,15 @@ export class RunwayView {
       for (const q of runwayMarkings(r, f.lengthM)) marks.push(new Cesium.PolygonGeometry({ polygonHierarchy: new Cesium.PolygonHierarchy(q.map(p => toCart(f.toDeg(p)))) }));
       for (const u of papiUnits(r, f.lengthM)) {
         const [lat, lon] = f.toDeg([u.s, u.c]);
-        this.lights.push({ lat, lon, groundH: null, setting: u.setting,
+        this.lights.push({ lat, lon, groundH: null, setting: u.setting, s: u.s, frame: f,
           pt: this.points.add({ show: false, pixelSize: 5, color: Cesium.Color.RED, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 20_000),
             scaleByDistance: new Cesium.NearFarScalar(300, 1.8, 8000, 1) }) });
+      }
+      for (const l of runwayLights(r, f.lengthM)) {
+        const [lat, lon] = f.toDeg([l.s, l.c]);
+        this.lights.push({ lat, lon, groundH: null, kind: l.kind, s: l.s, frame: f,
+          pt: this.points.add({ show: false, pixelSize: l.kind === 'edge' ? 3 : 4, color: EDGE, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 15_000),
+            scaleByDistance: new Cesium.NearFarScalar(200, 2, 8000, 0.8) }) });
       }
       r.ends.forEach((e, i) => {
         const [lat, lon] = f.toDeg(i === 0 ? [e.displacedM + PAPI_DIST_M, -(W / 2 + 28)] : [f.lengthM - e.displacedM - PAPI_DIST_M, W / 2 + 28]);
@@ -173,28 +204,42 @@ export class RunwayView {
     Cesium.Color.multiplyByScalar(PAINT, b, this.paint[1].uniforms.color); this.paint[1].uniforms.color.alpha = 1;
   }
 
-  // Each PAPI unit is white when the eye (the camera) is above its setting, red below. Needs the real ground height under
-  // each unit, sampled once World Terrain is ready.
+  // Runway lights burn at night and in low visibility; the PAPI is always on (as at real airports).
+  setLights(on: boolean) { this.lightsOn = on; }
+  setLabels(on: boolean) { this.labels.show = on; }
+
+  // Each PAPI unit is white when the eye (the camera) is above its setting, red below. Threshold bars are green or red by the
+  // side the eye is on. Needs the real ground height under each light, sampled once World Terrain is ready
+  // (without terrain the ground is the globe surface, height 0).
   private updatePapi() {
     const scene = this.viewer.scene;
     if (this.lights[0]?.groundH === null) {
-      const tp = scene.terrainProvider as Cesium.TerrainProvider | undefined; // undefined while World Terrain loads or if it failed
-      if (!this.sampling && tp && !(tp instanceof Cesium.EllipsoidTerrainProvider) && performance.now() > this.retryAt) {
+      const place = (i: number, h: number) => { const l = this.lights[i]; l.groundH = h; l.pt.position = Cesium.Cartesian3.fromDegrees(l.lon, l.lat, h + 1); };
+      if (terrainState === 'failed') this.lights.forEach((_, i) => place(i, 0));
+      else if (!this.sampling && terrainState === 'ready' && performance.now() > this.retryAt) {
         this.sampling = true;
         Cesium.sampleTerrainMostDetailed(scene.terrainProvider, this.lights.map(l => Cesium.Cartographic.fromDegrees(l.lon, l.lat)))
-          .then(cs => cs.forEach((c, i) => { const l = this.lights[i]; l.groundH = c.height ?? 0;
-            l.pt.position = Cesium.Cartesian3.fromDegrees(l.lon, l.lat, l.groundH + 1); l.pt.show = true; }))
+          .then(cs => cs.forEach((c, i) => place(i, c.height ?? 0)))
           .catch(() => { this.sampling = false; this.retryAt = performance.now() + 5000; }); // network trouble: try again in 5 s
       }
       return;
     }
-    const eye = Cesium.Cartographic.fromCartesian(this.viewer.camera.positionWC, undefined, this.carto);
-    const D = 180 / Math.PI;
+    const cam = this.viewer.camera.positionWC, eye = Cesium.Cartographic.fromCartesian(cam, undefined, this.carto);
+    const D = 180 / Math.PI, eyeLat = eye.latitude * D, eyeLon = eye.longitude * D;
+    let lastFrame: unknown = null, eyeS = 0;
     for (const l of this.lights) {
       if (l.groundH === null) continue;
-      const dist = Cesium.Cartesian3.distance(this.viewer.camera.positionWC, l.pt.position);
-      const angle = Math.asin(Math.max(-1, Math.min(1, (eye.height - l.groundH - 1) / Math.max(1, dist)))) * D;
-      l.pt.color = angle > l.setting ? Cesium.Color.WHITE : Cesium.Color.RED;
+      if (l.setting !== undefined) {
+        l.pt.show = true;
+        const dist = Cesium.Cartesian3.distance(cam, l.pt.position);
+        const angle = Math.asin(Math.max(-1, Math.min(1, (eye.height - l.groundH - 1) / Math.max(1, dist)))) * D;
+        l.pt.color = angle > l.setting ? Cesium.Color.WHITE : RED;
+        continue;
+      }
+      l.pt.show = this.lightsOn;
+      if (!this.lightsOn || l.kind === 'edge') continue;
+      if (l.frame !== lastFrame) { lastFrame = l.frame; eyeS = l.frame.fromDeg(eyeLat, eyeLon)[0]; }
+      l.pt.color = barGreen(l.kind as 'bar0' | 'bar1', l.s, eyeS) ? GREEN : RED;
     }
   }
 

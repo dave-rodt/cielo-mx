@@ -43,6 +43,7 @@ export interface TurbInputs {
   reliefM: number; windAtAltMs: number;       // terrain relief within 15 km and wind speed at the aircraft: mountain wave
   pirep: { rating: number; weight: number } | null; // 0..3 and how much to trust it (distance and age)
   override: number | null;                    // manual weather: fixed level 0..3
+  real?: { edr: number; name: string } | null; // bumps seen in a real flight's data (Fly Alongside), estimated
 }
 export interface TurbResult { edr: number; level: TurbLevel; parts: { name: string; edr: number }[]; sigmaH: number }
 
@@ -84,6 +85,8 @@ export function estimateTurbulence(i: TurbInputs): TurbResult {
   parts.push({ name: 'mountain wave', edr: clamp((i.windAtAltMs - 8) / 20, 0, 1) * clamp(i.reliefM / 1500, 0, 1) * 0.5 * reach });
   // 5. Pilot reports nearby, if any. Reports are rare over Mexico.
   if (i.pirep) parts.push({ name: 'pilot report', edr: PIREP_EDR(i.pirep.rating) * i.pirep.weight });
+  // 6. Bumps in the real flight's own data, when flying alongside it.
+  if (i.real) parts.push({ name: i.real.name, edr: i.real.edr });
   // Combine like energies, but never less than the strongest single cause.
   const edr = Math.sqrt(parts.reduce((a, p) => a + p.edr * p.edr, 0));
   return { edr, level: levelOf(edr), parts: parts.filter(p => p.edr > 0.02).sort((a, b) => b.edr - a.edr), sigmaH: sigmaHFromEdr(edr) };

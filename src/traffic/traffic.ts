@@ -1,6 +1,6 @@
 import * as Cesium from 'cesium';
-import type { Aircraft, TrafficReply } from './normalize';
-import { predict, heightOf, alphaForAge, easeAngle, DROP_AFTER_S } from './motion';
+import { ageReply, type Aircraft, type TrafficReply } from './normalize';
+import { predict, heightOf, alphaForAge, easeAngle, DROP_AFTER_S, MAX_EXTRAPOLATE_S, ANCHOR_EXTRAPOLATE_S } from './motion';
 import { iconFor, iconUrl, sizeFor } from './icons';
 import { PRESETS, type PresetName } from '../core/presets';
 import { destination, distanceKm } from '../globe/geo';
@@ -15,6 +15,7 @@ const M_TO_FT = 3.28084, MS_TO_KT = 1.94384;
 interface Track {
   ac: Aircraft; fetchedAt: number; missed: number; visible: boolean;
   lat: number; lon: number; hM: number; track: number; // smoothed values that are drawn
+  dLat: number; dLon: number; dH: number;             // drawn minus predicted when a new report came in; fades out over about 1 s
   bb: Cesium.Billboard; lb: Cesium.Label; iconKey: string;
 }
 export interface TrafficItem { hex: string; callsign: string; lat: number; lon: number; hM: number; track: number; cls: Aircraft['cls']; followed: boolean; selected: boolean; ageS: number }
@@ -23,6 +24,8 @@ export class Traffic {
   enabled = true;
   tracks = new Map<string, Track>();
   selected: string | null = null; following: string | null = null;
+  anchor: string | null = null;  // Fly Alongside: the polled box stays around this aircraft and it is always kept
+  hidden = new Set<string>();    // drawn elsewhere (as a 3D model), so no icon
   status = 'traffic: waiting'; source = ''; remaining: number | null = null;
   mslOffset = 0; preset: PresetName = 'medium';
   onChange: () => void = () => {};
@@ -31,6 +34,7 @@ export class Traffic {
   private lastPoll = 0; private backoff = 0; private busy = false; private lastFrame = performance.now(); private lastText = 0; private lastRank = 0;
   private center: [number, number] = [19.4, -99.1]; private followEntity?: Cesium.Entity; private followPos = new Cesium.Cartesian3();
   private carto = new Cesium.Cartographic();
+  private noDepth = Number.POSITIVE_INFINITY; // see setDepthTest
 
   constructor(private viewer: Cesium.Viewer) {
     this.bb = viewer.scene.primitives.add(new Cesium.BillboardCollection({ scene: viewer.scene }));
@@ -44,7 +48,7 @@ export class Traffic {
 
   // ---- polling (call about once a second with the aircraft or camera position in degrees) ----
   tick(latDeg: number, lonDeg: number) {
-    const f = this.following ? this.tracks.get(this.following) : undefined;
+    const f = this.tracks.get(this.anchor ?? this.following ?? '');
     this.center = f ? [f.lat, f.lon] : [latDeg, lonDeg]; // while following, the box stays around the followed aircraft
     const now = Date.now();
     if (now - this.lastRank > 1000) { this.rank(); this.lastRank = now; }
@@ -57,7 +61,7 @@ export class Traffic {
     const [lat, lon] = this.center, dLon = Math.min(5, HALF_BOX_DEG / Math.max(0.2, Math.cos(lat * Math.PI / 180)));
     const q = `lamin=${(lat - HALF_BOX_DEG).toFixed(2)}&lomin=${(lon - dLon).toFixed(2)}&lamax=${(lat + HALF_BOX_DEG).toFixed(2)}&lomax=${(lon + dLon).toFixed(2)}`;
     try {
-      const r = await fetch(`${BASE}/traffic/area?${q}`);
+      const r = await fetch(`${BASE}/traffic/area?${q}`, { cache: 'no-store' }); // the Worker caches; a second browser cache only adds age
       if (!r.ok) throw new Error(r.status === 502 ? 'source busy' : `HTTP ${r.status}`);
       this.apply(await r.json() as TrafficReply);
       this.backoff = 0;
@@ -69,26 +73,47 @@ export class Traffic {
   }
 
   private apply(reply: TrafficReply) {
-    const now = Date.now(), seen = new Set<string>();
+    const now = Date.now(), seen = new Set<string>(), { aircraft, clockOk } = ageReply(reply, now);
     this.source = reply.source; this.remaining = reply.remaining;
-    for (const ac of reply.aircraft) {
+    for (const ac of aircraft) {
       seen.add(ac.hex);
       const t = this.tracks.get(ac.hex);
-      if (t) { t.ac = ac; t.fetchedAt = now; t.missed = 0; } else this.create(ac, now);
+      if (t) this.refresh(t, ac, now); else this.create(ac, now);
     }
-    for (const [hex, t] of this.tracks) if (!seen.has(hex) && ++t.missed >= 2) this.remove(hex, t);
-    this.status = `traffic: ${reply.aircraft.length} aircraft (${reply.source})`;
+    for (const [hex, t] of this.tracks) if (!seen.has(hex) && hex !== this.anchor && ++t.missed >= 2) this.remove(hex, t);
+    this.status = `traffic: ${aircraft.length} aircraft (${reply.source})${clockOk ? '' : '; this device\'s clock looks wrong, positions may lag'}`;
     this.rank();
   }
+
+  // Add or refresh one aircraft from another source (the callsign lookup).
+  inject(ac: Aircraft) { const t = this.tracks.get(ac.hex); if (t) this.refresh(t, ac, Date.now()); else this.create(ac, Date.now()); this.rank(); }
+
+  // New report for a known aircraft. The drawn position stays where it is and the difference to the new prediction fades out,
+  // so a correction never makes the aircraft jump. (Easing the position itself would draw a moving aircraft about one easing
+  // time behind its data: 230 m for an airliner.)
+  private refresh(t: Track, ac: Aircraft, now: number) {
+    t.ac = ac; t.fetchedAt = now; t.missed = 0;
+    const p = predict(ac, ac.ageS, this.limit(ac.hex)), h = heightOf(ac, ac.ageS, this.mslOffset, ac.onGround ? t.hM : null);
+    t.dLat = t.lat - p.lat; t.dLon = t.lon - p.lon; t.dH = t.hM - h;
+  }
+  private limit(hex: string) { return hex === this.anchor ? ANCHOR_EXTRAPOLATE_S : MAX_EXTRAPOLATE_S; }
+  // Put the drawn position on the latest prediction at once, without the correction fade (Fly Alongside places the follower from it).
+  snap(hex: string) {
+    const t = this.tracks.get(hex); if (!t) return;
+    const e = t.ac.ageS + (Date.now() - t.fetchedAt) / 1000, p = predict(t.ac, e, this.limit(hex));
+    t.dLat = t.dLon = t.dH = 0; t.lat = p.lat; t.lon = p.lon; t.hM = heightOf(t.ac, e, this.mslOffset, null);
+    if (p.trackDeg !== null) t.track = p.trackDeg;
+  }
+  get(hex: string) { const t = this.tracks.get(hex); return t ? { ac: t.ac, lat: t.lat, lon: t.lon, hM: t.hM, track: t.track, ageS: t.ac.ageS + (Date.now() - t.fetchedAt) / 1000 } : null; }
 
   private create(ac: Aircraft, now: number) {
     const p = predict(ac, ac.ageS), h = heightOf(ac, ac.ageS, this.mslOffset, null), key = this.keyFor(ac, false);
     const bb = this.bb.add({ id: ac.hex, image: iconUrl(iconFor(ac.cls)), scale: 0.5 * sizeFor(ac.cls), position: Cesium.Cartesian3.fromDegrees(p.lon, p.lat, h),
-      scaleByDistance: new Cesium.NearFarScalar(2000, 1.4, 120000, 0.6), disableDepthTestDistance: Number.POSITIVE_INFINITY, show: false });
+      scaleByDistance: new Cesium.NearFarScalar(2000, 1.4, 120000, 0.6), disableDepthTestDistance: this.noDepth, show: false });
     const lb = this.lb.add({ id: ac.hex, position: Cesium.Cartesian3.fromDegrees(p.lon, p.lat, h), text: '', font: '12px system-ui', fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 3,
       style: Cesium.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new Cesium.Cartesian2(0, -30), verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
-      distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 70000), disableDepthTestDistance: Number.POSITIVE_INFINITY, show: false });
-    this.tracks.set(ac.hex, { ac, fetchedAt: now, missed: 0, visible: false, lat: p.lat, lon: p.lon, hM: h, track: ac.trackDeg ?? 0, bb, lb, iconKey: key });
+      distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 70000), disableDepthTestDistance: this.noDepth, show: false });
+    this.tracks.set(ac.hex, { ac, fetchedAt: now, missed: 0, visible: false, lat: p.lat, lon: p.lon, hM: h, track: ac.trackDeg ?? 0, dLat: 0, dLon: 0, dH: 0, bb, lb, iconKey: key });
   }
 
   private remove(hex: string, t: Track) {
@@ -106,6 +131,7 @@ export class Traffic {
     const keep = new Set(ranked.slice(0, cap).map(x => x.t));
     if (this.following) { const f = this.tracks.get(this.following); if (f) keep.add(f); }
     if (this.selected) { const s = this.tracks.get(this.selected); if (s) keep.add(s); }
+    if (this.anchor) { const a = this.tracks.get(this.anchor); if (a) keep.add(a); }
     for (const t of this.tracks.values()) t.visible = keep.has(t);
   }
 
@@ -117,14 +143,15 @@ export class Traffic {
     const scene = this.viewer.scene;
     for (const [hex, t] of this.tracks) {
       const elapsed = t.ac.ageS + (now - t.fetchedAt) / 1000;
-      if (elapsed > DROP_AFTER_S) { this.remove(hex, t); continue; }
-      const show = this.enabled && t.visible;
+      if (elapsed > DROP_AFTER_S && hex !== this.anchor) { this.remove(hex, t); continue; }
+      const show = (this.enabled || hex === this.anchor) && t.visible && !this.hidden.has(hex);
       t.bb.show = show; t.lb.show = show && t.lb.text !== '';
       let ground: number | null = null;
       if (t.ac.onGround) { this.carto.longitude = Cesium.Math.toRadians(t.lon); this.carto.latitude = Cesium.Math.toRadians(t.lat); ground = scene.globe.getHeight(this.carto) ?? null; }
-      const p = predict(t.ac, elapsed), h = heightOf(t.ac, elapsed, this.mslOffset, ground);
-      // Ease toward the predicted position so a new report never makes an aircraft jump.
-      t.lat += (p.lat - t.lat) * k; t.lon += (p.lon - t.lon) * k; t.hM += (h - t.hM) * k;
+      const p = predict(t.ac, elapsed, this.limit(hex)), h = heightOf(t.ac, elapsed, this.mslOffset, ground);
+      // Predicted position plus the fading correction (see refresh).
+      const fade = 1 - k; t.dLat *= fade; t.dLon *= fade; t.dH *= fade;
+      t.lat = p.lat + t.dLat; t.lon = p.lon + t.dLon; t.hM = h + t.dH;
       if (p.trackDeg !== null) t.track = easeAngle(t.track, p.trackDeg, k);
       const pos = Cesium.Cartesian3.fromDegrees(t.lon, t.lat, t.hM);
       if (hex === this.following) Cesium.Cartesian3.clone(pos, this.followPos);
@@ -146,6 +173,13 @@ export class Traffic {
   }
 
   // ---- selection, details, follow ----
+  // Icons and labels draw over everything by default (so terrain never hides them). From the cockpit they are depth tested
+  // instead, so the cockpit's frame and panel hide them.
+  setDepthTest(on: boolean) {
+    this.noDepth = on ? 0 : Number.POSITIVE_INFINITY;
+    for (const t of this.tracks.values()) t.bb.disableDepthTestDistance = t.lb.disableDepthTestDistance = this.noDepth;
+  }
+
   select(hex: string | null) { this.selected = hex; this.rank(); this.onChange(); }
 
   details(hex: string): string[] | null {
@@ -184,4 +218,11 @@ export class Traffic {
     return [...this.tracks.entries()].filter(([, t]) => t.visible).map(([hex, t]) => ({ hex, callsign: t.ac.callsign, lat: t.lat, lon: t.lon, hM: t.hM, track: t.track, cls: t.ac.cls,
       followed: hex === this.following, selected: hex === this.selected, ageS: t.ac.ageS + (now - t.fetchedAt) / 1000 }));
   }
+}
+
+// One flight by callsign through the Worker. Empty list = not airborne (or not seen by any receiver right now).
+export async function fetchCallsign(cs: string): Promise<Aircraft[]> {
+  const r = await fetch(`${BASE}/traffic/callsign/${encodeURIComponent(cs)}`, { cache: 'no-store' });
+  if (!r.ok) throw new Error(r.status === 502 ? 'source busy' : `HTTP ${r.status}`);
+  return ageReply((await r.json()) as TrafficReply).aircraft;
 }

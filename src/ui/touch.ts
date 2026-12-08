@@ -1,12 +1,13 @@
 import type { Controls, Action } from './controls';
 
 // On-screen controls: throttle slider, virtual stick, and action buttons. Works with finger or mouse.
-export function mountTouchUI(root: HTMLElement, controls: Controls) {
+// apOn: whether the autopilot is engaged; its heading, altitude and speed buttons show only then (no keyboard on the iPad).
+export function mountTouchUI(root: HTMLElement, controls: Controls, apOn: () => boolean) {
   const coarse = matchMedia('(pointer: coarse)').matches;
   root.innerHTML = `
     <div id="thr" class="${coarse ? '' : 'off'}"><div id="thrFill"></div><span>THR</span></div>
     <div id="stick" class="${coarse ? '' : 'off'}"><div id="knob"></div></div>
-    <div id="btns"></div>
+    <div id="bottom"><div id="apBtns" hidden></div><div id="btns"></div></div>
     <div id="tiltMsg"></div>`;
   const $ = (id: string) => root.querySelector('#' + id) as HTMLElement;
 
@@ -32,13 +33,17 @@ export function mountTouchUI(root: HTMLElement, controls: Controls) {
 
   // Buttons.
   const btns = $('btns');
-  const add = (label: string, fn: () => void) => { const b = document.createElement('button'); b.textContent = label; b.onclick = () => { fn(); b.blur(); }; btns.appendChild(b); return b; };
-  const act = (label: string, a: Action) => add(label, () => controls.actions[a]?.());
+  const add = (label: string, fn: () => void, box = btns) => { const b = document.createElement('button'); b.textContent = label; b.onclick = () => { fn(); b.blur(); }; box.appendChild(b); return b; };
+  const act = (label: string, a: Action, box = btns) => add(label, () => controls.actions[a]?.(), box);
+  const ap = $('apBtns');
+  ([['HDG −5°', 'hdgLeft'], ['HDG +5°', 'hdgRight'], ['ALT −500', 'altDown'], ['ALT +500', 'altUp'], ['SPD −5', 'spdDown'], ['SPD +5', 'spdUp']] as const)
+    .forEach(([l, a]) => act(l, a, ap));
+  setInterval(() => { const on = apOn(); if (ap.hidden === on) ap.hidden = !on; }, 250);
   act('Gear (G)', 'gear'); act('Flaps - (V)', 'flapsUp'); act('Flaps + (F)', 'flapsDown');
   const brake = add('Brake (B)', () => {});
   brake.onclick = null; brake.onpointerdown = () => controls.setBrake(true);
   brake.onpointerup = brake.onpointerleave = brake.onpointercancel = () => controls.setBrake(false);
-  act('Camera (C)', 'camera'); act('Pause (P)', 'pause'); act('Restart (R)', 'restart'); act('Trim (T)', 'trim'); act('Free cam', 'exit');
+  act('Camera (C)', 'camera'); act('AP (Z)', 'ap'); act('Sound (M)', 'mute'); act('Pause (P)', 'pause'); act('Restart (R)', 'restart'); act('Trim (T)', 'trim'); act('Free cam', 'exit');
   const msg = $('tiltMsg');
   const tilt = add('Tilt: off', async () => {
     if (controls.tiltOn) { controls.disableTilt(); tilt.textContent = 'Tilt: off'; msg.textContent = ''; return; }

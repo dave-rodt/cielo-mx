@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import lol from './fixtures/adsblol.json';
-import { parseOpenSky, parseAdsbLol, boxToPoint, boxArea, inBox } from '../src/traffic/normalize';
+import { parseOpenSky, parseAdsbLol, boxToPoint, boxArea, inBox, ageReply } from '../src/traffic/normalize';
 
 // Invented rows in the documented OpenSky state-vector format (no real OpenSky data is stored in the repo).
 const osky = { time: 1796681430, states: [
@@ -50,7 +50,7 @@ describe('boxes', () => {
   it('caps the radius at 250 NM', () => { expect(boxToPoint({ lamin: 10, lomin: -120, lamax: 35, lomax: -80 }).nm).toBe(250); });
 });
 
-import { predict, heightOf, alphaForAge, easeAngle, MAX_EXTRAPOLATE_S } from '../src/traffic/motion';
+import { predict, heightOf, alphaForAge, easeAngle, MAX_EXTRAPOLATE_S, ANCHOR_EXTRAPOLATE_S } from '../src/traffic/motion';
 import type { Aircraft } from '../src/traffic/normalize';
 const base: Aircraft = { hex: 'a', callsign: 'T', reg: null, type: null, lat: 19.4, lon: -99.1, altBaroM: 3000, altGeoM: 3100, gsMs: 200, trackDeg: 90, vsMs: 5, onGround: false, cls: 'large', ageS: 0, source: 'adsb.lol' };
 describe('motion', () => {
@@ -60,6 +60,10 @@ describe('motion', () => {
     expect((p.lon - base.lon) * 111320 * Math.cos(19.4 * Math.PI / 180)).toBeCloseTo(2000, -1); // 200 m/s * 10 s east
   });
   it('stops extrapolating after the limit', () => { expect(predict(base, 500).lon).toBeCloseTo(predict(base, MAX_EXTRAPOLATE_S).lon, 8); });
+  it('keeps the followed flight moving past the normal limit, up to its own', () => {
+    expect(predict(base, 300, ANCHOR_EXTRAPOLATE_S).lon).toBeGreaterThan(predict(base, MAX_EXTRAPOLATE_S).lon + 0.4); // 240 s more at 200 m/s = 48 km = 0.46° here
+    expect(predict(base, 9000, ANCHOR_EXTRAPOLATE_S).lon).toBeCloseTo(predict(base, ANCHOR_EXTRAPOLATE_S, ANCHOR_EXTRAPOLATE_S).lon, 8);
+  });
   it('does not move aircraft on the ground or without a track', () => {
     expect(predict({ ...base, onGround: true }, 30).lon).toBe(base.lon);
     expect(predict({ ...base, trackDeg: null }, 30).lon).toBe(base.lon);
@@ -74,4 +78,18 @@ describe('motion', () => {
     expect(alphaForAge(30)).toBe(1); expect(alphaForAge(75)).toBeLessThan(1); expect(alphaForAge(89)).toBeGreaterThanOrEqual(0.25);
   });
   it('angles ease the short way round', () => { expect(easeAngle(350, 10, 0.5)).toBeCloseTo(0, 5); expect(easeAngle(10, 350, 0.5)).toBeCloseTo(0, 5); });
+});
+
+describe('reply age (cached answers)', () => {
+  const r = parseAdsbLol(lol as never), t0 = r.serverTime * 1000;
+  it('adds the time since the source built the reply to every age', () => {
+    const a = ageReply(r, t0 + 30_000);
+    expect(a.clockOk).toBe(true);
+    a.aircraft.forEach((x, i) => expect(x.ageS).toBeCloseTo(r.aircraft[i].ageS + 30, 6));
+  });
+  it('keeps the exact server time (no rounding to the second: 1 s is 224 m at cruise)', () => { expect(parseAdsbLol({ now: 1_000_000_500, ac: [] }).serverTime).toBe(1_000_000.5); });
+  it('treats a device clock far off as wrong and leaves ages alone', () => {
+    for (const off of [-60_000, 3_600_000]) { const a = ageReply(r, t0 + off); expect(a.clockOk).toBe(false); expect(a.aircraft[0].ageS).toBe(r.aircraft[0].ageS); }
+    expect(ageReply(r, t0 - 2000).aircraft[0].ageS).toBe(r.aircraft[0].ageS); // a clock slightly behind: no negative age
+  });
 });

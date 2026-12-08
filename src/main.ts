@@ -3,7 +3,7 @@ import 'cesium/Build/Cesium/Widgets/widgets.css';
 import { AIRPORTS, REQUIRED } from './data/airports';
 import { PRESETS, DEFAULT_PRESET, type PresetName } from './core/presets';
 import { startStats } from './core/stats';
-import { createViewer, applyPreset, showRunways, setRunwayDaylight, spawn } from './globe/globe';
+import { createViewer, applyPreset, showRunways, setRunwayDaylight, setRunwayLights, setLabelMode, spawn } from './globe/globe';
 import { Sim } from './sim';
 import { Controls } from './ui/controls';
 import { Hud } from './ui/hud';
@@ -13,6 +13,15 @@ import { WeatherFx, groundLight } from './weather/effects';
 import { Traffic } from './traffic/traffic';
 import { Map2D } from './ui/map2d';
 import { eulerFromQ } from './flight/math';
+import { AIRCRAFT } from './flight/aircraft';
+import { bearingDeg, distanceKm } from './globe/geo';
+import { dynRes } from './globe/globe';
+import { sound } from './audio/sound';
+import { look } from './ui/look';
+import { Alongside, type Slot } from './alongside/alongside';
+import { callsignsFor, parseSeat, parseShareLink, shareLinkFor } from './alongside/link';
+import { addLog, renderLog } from './ui/logbook';
+import { renderBindings } from './ui/settings';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -28,9 +37,27 @@ if (!token) {
   Cesium.Ion.defaultAccessToken = token;
   start();
 }
+// Installable app (Add to Home Screen) and offline start. Only in the built site: in development it would cache stale files.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) void navigator.serviceWorker.register(import.meta.env.BASE_URL + 'sw.js').catch(() => {});
 
 function start() {
   const viewer = createViewer('globe');
+
+  // Personal settings, kept in this browser.
+  interface Prefs { pilot: string; aircraft: string; colors: Record<string, string>; volume: number; assist: boolean; dynRes: boolean; airport: string; runway: string; dest: string }
+  const link = parseShareLink(location.search);
+  const prefs: Prefs = { pilot: '', aircraft: link ? 'a320' : 'c172', colors: {}, volume: 0.7, assist: true, dynRes: true, airport: '', runway: '', dest: '', ...JSON.parse(localStorage.getItem('prefs') ?? '{}') };
+  const savePrefs = () => localStorage.setItem('prefs', JSON.stringify(prefs));
+
+  // Tabs.
+  const tabBtns = [...document.querySelectorAll<HTMLButtonElement>('#tabs button')];
+  const showTab = (t: string) => {
+    tabBtns.forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+    document.querySelectorAll<HTMLElement>('#panel section').forEach(s => { s.hidden = s.dataset.tab !== t; });
+    if (t === 'log') renderLog($('logbook'), prefs.pilot);
+    if (t === 'set') renderBindings($('bindings'), controls);
+  };
+  tabBtns.forEach(b => { b.onclick = () => showTab(b.dataset.tab!); });
 
   const presetSel = $<HTMLSelectElement>('preset');
   for (const [k, p] of Object.entries(PRESETS)) presetSel.add(new Option(p.label, k));
@@ -50,23 +77,78 @@ function start() {
     cur().runways.forEach((r, ri) => r.ends.forEach((e, ei) => rwySel.add(new Option(`${e.id} (${r.lengthM} m)`, `${ri}:${ei}`))));
     showRunways(viewer, cur());
   };
-  aptSel.onchange = fillRunways; fillRunways();
+  aptSel.onchange = () => { prefs.airport = aptSel.value; savePrefs(); fillRunways(); };
+  if (prefs.airport && AIRPORTS.some(a => a.icao === prefs.airport)) aptSel.value = prefs.airport;
+  fillRunways();
+  if (prefs.runway && [...rwySel.options].some(o => o.value === prefs.runway)) rwySel.value = prefs.runway;
+  rwySel.onchange = () => { prefs.runway = rwySel.value; savePrefs(); };
+  const destSel = $<HTMLSelectElement>('dest');
+  for (const a of sorted) destSel.add(new Option(`${a.icao} ${a.city}`, a.icao));
+  destSel.value = prefs.dest; destSel.onchange = () => { prefs.dest = destSel.value; savePrefs(); destSel.blur(); };
 
   const controls = new Controls();
   const weather = new Weather();
   const sim = new Sim(viewer, controls, new Hud(), weather);
-  mountTouchUI($('touch'), controls);
+  mountTouchUI($('touch'), controls, () => sim.running && sim.ap.on);
+  look.attach(viewer.canvas);
+
+  // Aircraft, color, assists, sound.
+  const acSel = $<HTMLSelectElement>('aircraft'), colorIn = $<HTMLInputElement>('color');
+  for (const a of AIRCRAFT) acSel.add(new Option(a.name, a.id));
+  const cfgOf = (id: string) => AIRCRAFT.find(a => a.id === id) ?? AIRCRAFT[0];
+  const setAircraft = () => {
+    const cfg = cfgOf(acSel.value); prefs.aircraft = cfg.id; savePrefs();
+    sim.setAircraft(cfg); colorIn.value = prefs.colors[cfg.id] ?? cfg.shape.body ?? '#f2f4f7'; sim.bodyColor = colorIn.value;
+  };
+  acSel.value = cfgOf(prefs.aircraft).id; acSel.onchange = () => { setAircraft(); acSel.blur(); }; setAircraft();
+  colorIn.oninput = () => { prefs.colors[sim.cfg.id] = colorIn.value; savePrefs(); sim.setBodyColor(colorIn.value); };
+  const pilotIn = $<HTMLInputElement>('pilot'); pilotIn.value = prefs.pilot; pilotIn.oninput = () => { prefs.pilot = pilotIn.value.trim(); savePrefs(); };
+  const volIn = $<HTMLInputElement>('volume'); volIn.value = String(prefs.volume); sound.setVolume(prefs.volume);
+  volIn.oninput = () => { prefs.volume = +volIn.value; savePrefs(); sound.setVolume(prefs.volume); };
+  const assistIn = $<HTMLInputElement>('assist'); assistIn.checked = prefs.assist; assistIn.onchange = () => { prefs.assist = assistIn.checked; savePrefs(); sim.model.autoTrim = prefs.assist; };
+  const dynIn = $<HTMLInputElement>('dynRes'); dynIn.checked = dynRes.on = prefs.dynRes; dynIn.onchange = () => { prefs.dynRes = dynRes.on = dynIn.checked; savePrefs(); };
+  $('bindReset').onclick = () => { controls.resetBindings(); renderBindings($('bindings'), controls); };
+  // Browsers start sound only after a tap or key press.
+  addEventListener('pointerdown', () => sound.unlock(), { once: true }); addEventListener('keydown', () => sound.unlock(), { once: true });
+
+  // Logbook entries from landings and crashes.
+  const D = 180 / Math.PI;
+  const nearestApt = (lat: number, lon: number) => { let best = AIRPORTS[0], bd = Infinity; for (const a of AIRPORTS) { const d = distanceKm(lat, lon, a.lat, a.lon); if (d < bd) { bd = d; best = a; } } return { a: best, km: bd }; };
+  sim.onEvent = e => {
+    const t = sim.trip, base = { date: new Date().toISOString().slice(0, 16).replace('T', ' '), aircraft: sim.cfg.short, from: t.from, minutes: Math.round(t.airborneS / 60), maxAltFt: Math.round(t.maxAltFt / 100) * 100 };
+    if (e.kind === 'landing') addLog({ ...base, to: e.result.runway?.airport ?? 'field', result: `${e.result.grade}, ${e.result.fpm} fpm, ${e.result.score}/100${e.result.runway ? ` on ${e.result.runway.id}` : ''}`, score: e.result.score });
+    else if (t.airborneS > 5 || t.distKm > 0.3) addLog({ ...base, to: nearestApt(sim.model.lat * D, sim.model.lon * D).a.icao, result: `Crashed: ${e.why}` });
+  };
+
+  // HUD lines: destination (bearing, distance, time) and what you are flying over.
+  sim.hudExtra = () => {
+    const m = sim.model, lat = m.lat * D, lon = m.lon * D, out: string[] = [];
+    if (along.state === 'flying') out.push(along.status.split('\n').slice(0, 1).join(''));
+    const dest = AIRPORTS.find(a => a.icao === destSel.value);
+    if (dest) {
+      const km = distanceKm(lat, lon, dest.lat, dest.lon), gs = m.out.groundSpeed;
+      const min = gs > 20 ? Math.round(km * 1000 / gs / 60) : null;
+      out.push(`DEST ${dest.icao} ${dest.city}: ${String(Math.round(bearingDeg(lat, lon, dest.lat, dest.lon))).padStart(3, '0')}° ${Math.round(km / 1.852)} NM${min !== null ? `, ${min} min` : ''}`);
+    }
+    if (!m.onGround) { const n = nearestApt(lat, lon); if (n.km < 60) out.push(`Near ${n.a.city} (${n.a.icao}), ${Math.round(n.km)} km`); }
+    return out.join('\n');
+  };
   $('panel').querySelector('strong')!.addEventListener('click', () => $('panel').classList.toggle('collapsed'));
+  controls.actions.menu = () => $('panel').classList.toggle('collapsed');
 
   const fx = new WeatherFx(viewer);
   let fxOffset = 0; // sea-level offset used before the first spawn (updated by every spawn)
   // Live traffic, details panel, follow camera, 2D map.
   const traffic = new Traffic(viewer);
+  sim.onView = (flying, cockpit) => { setLabelMode(flying, cockpit); traffic.setDepthTest(cockpit); };
   let curPos: [number, number] = [19.4, -99.1];
   const renderTfc = () => {
     const hex = traffic.selected, lines = hex ? traffic.details(hex) : null;
     $('tfc').style.display = lines ? 'block' : 'none';
-    if (lines && hex) { $('tfcText').textContent = lines.join('\n'); $('tfcFollow').textContent = traffic.following === hex ? 'Stop following' : 'Follow'; }
+    if (lines && hex) {
+      $('tfcText').textContent = lines.join('\n'); $('tfcFollow').textContent = traffic.following === hex ? 'Stop following' : 'Follow';
+      const t = traffic.get(hex); $<HTMLButtonElement>('tfcAlong').disabled = !t?.ac.callsign || t.ac.onGround;
+    }
     else if (hex) traffic.select(null); // the selected aircraft left the area
   };
   traffic.onChange = renderTfc;
@@ -129,6 +211,7 @@ function start() {
     const agl = sim.running ? sim.model.out.aglM : Cesium.Cartographic.fromCartesian(viewer.camera.position).height;
     fx.setFog(cond.visM, agl);
     fx.setSun(clockFor(lon), lat, lon); setRunwayDaylight(groundLight(fx.sunElevDeg));
+    setRunwayLights(fx.sunElevDeg < 3 || cond.visM < 5000); // lights on from about sunset, and in low visibility (taste values)
     fx.driftClouds(cond);
     fx.updateClouds(cond, lat, lon, sim.running ? sim.model.mslOffset : fxOffset, presetSel.value as PresetName);
   }, 1000);
@@ -144,12 +227,62 @@ function start() {
       const [ri, ei] = rwySel.value.split(':').map(Number);
       const r = cur().runways[ri];
       const pose = await spawn(viewer, cur(), r, r.ends[ei], kind, msg => { $('status').textContent = msg; });
-      sim.start(pose); fxOffset = sim.model.mslOffset; weather.forceRefresh();
+      along.stop(); sim.start(pose, cur().icao); sim.model.autoTrim = prefs.assist; fxOffset = sim.model.mslOffset; weather.forceRefresh();
     } finally { spawning = false; }
   };
   sim.onRestart = () => go(lastKind);
-  $('spawnGround').onclick = () => go('ground');
-  $('spawnAir').onclick = () => go('final');
+  $('spawnGround').onclick = () => { sound.unlock(); void go('ground'); };
+  $('spawnAir').onclick = () => { sound.unlock(); void go('final'); };
+
+  // Fly Alongside.
+  const along = new Alongside(viewer, traffic, sim);
+  const alFlight = $<HTMLInputElement>('alFlight'), alSeat = $<HTMLInputElement>('alSeat'), alSlot = $<HTMLSelectElement>('alSlot'), alHold = $<HTMLInputElement>('alHold');
+  const windowFrame = $('windowFrame');
+  const renderAlong = () => {
+    $('alStatus').textContent = along.status;
+    $('alWindow').textContent = along.window ? 'Leave window seat' : 'Window seat view';
+    windowFrame.style.display = along.window ? 'block' : 'none';
+    const s = along.summary;
+    $('alSummary').textContent = s ? `Arrived: ${s.callsign}, ${s.route}\n${s.minutes} min alongside, max ${s.maxAltFt.toLocaleString('en-US')} ft\nTurbulence: ${s.worstTurb} (estimated)\nIn position ${s.inSlotPct}% of the time` : '';
+    if (s && !along.logged) { along.logged = true; addLog({ date: new Date().toISOString().slice(0, 16).replace('T', ' '), aircraft: sim.cfg.short, from: s.route.split(' → ')[0] ?? '', to: s.route.split(' → ')[1] ?? '', minutes: s.minutes, maxAltFt: s.maxAltFt, result: `Flew alongside ${s.callsign}, in position ${s.inSlotPct}%, turbulence ${s.worstTurb}` }); }
+  };
+  along.onChange = renderAlong;
+  setInterval(() => { if (along.state === 'flying' || along.state === 'waiting') renderAlong(); }, 1000);
+  const startAlong = (callsigns: string[], seatText: string, known?: import('./traffic/normalize').Aircraft) => {
+    sound.unlock(); along.logged = false;
+    if (!sim.cfg.autopilot) sim.say('Tip: formation hold needs a jet; the A320neo keeps up best at cruise', 8);
+    along.slot = alSlot.value as Slot; along.hold = alHold.checked;
+    void along.start(callsigns, parseSeat(seatText), known);
+    showTab('along');
+  };
+  $('alStart').onclick = () => {
+    const cs = callsignsFor(alFlight.value);
+    if (!cs) { $('alStatus').textContent = 'Type a flight number like VOI1234 or Y4 1234.'; return; }
+    if (alSeat.value && !parseSeat(alSeat.value)) { $('alStatus').textContent = 'Seat looks like 23A (rows 1-99, letters A-F).'; return; }
+    startAlong(cs, alSeat.value);
+  };
+  $('alStop').onclick = () => along.stop();
+  alSlot.onchange = () => { along.setSlot(alSlot.value as Slot); alSlot.blur(); };
+  alHold.onchange = () => along.setHold(alHold.checked);
+  $('alWindow').onclick = () => {
+    if (!along.seat?.window) { $('alStatus').textContent = 'The window view needs a window seat (A or F), e.g. 23A.'; return; }
+    along.setWindow(!along.window); renderAlong();
+  };
+  $('alLook').onclick = async () => {
+    if (look.device) { look.disableDevice(); $('alLook').textContent = 'Look by moving the iPad'; return; }
+    if (controls.tiltOn) controls.disableTilt(); // tilt-to-steer and look-around both use the device angle
+    const ok = await look.enableDevice();
+    $('alLook').textContent = ok ? 'Stop looking by moving' : 'Motion not available';
+  };
+  $('lnMake').onclick = async () => {
+    const cs = callsignsFor($<HTMLInputElement>('lnFlight').value), seat = $<HTMLInputElement>('lnSeat').value.trim();
+    if (!cs) { $('lnOut').textContent = 'Type your flight number, e.g. Y4 1234.'; return; }
+    const url = shareLinkFor(location.href, $<HTMLInputElement>('lnFlight').value, parseSeat(seat) ? seat : '');
+    try { await navigator.clipboard.writeText(url); $('lnOut').textContent = 'Copied:\n' + url; } catch { $('lnOut').textContent = url; }
+  };
+  $('tfcAlong').onclick = () => { const h = traffic.selected; const t = h ? traffic.get(h) : null; if (!t?.ac.callsign) return; traffic.stopFollow(); alFlight.value = t.ac.callsign; startAlong([t.ac.callsign], alSeat.value, t.ac); };
+  // Opened from a share link: fill the form and start.
+  if (link) { alFlight.value = link.typed; alSeat.value = link.seat ? `${link.seat.row}${link.seat.letter}` : ''; startAlong(link.callsigns, alSeat.value); }
 
   startStats($('stats'), viewer.scene, () => {
     const cam = viewer.camera, c = Cesium.Cartographic.fromCartesian(cam.position);
@@ -160,5 +293,5 @@ function start() {
       `alt ${c.height.toFixed(0)} m (ellipsoid), ${agl} m above ground\n` +
       `tiles ${viewer.scene.globe.tilesLoaded ? 'ready' : 'loading'}`;
   });
-  Object.assign(window, { viewer, sim, weather, fx, traffic }); // handy for console debugging and the headless smoke check
+  Object.assign(window, { viewer, sim, weather, fx, traffic, along }); // handy for console debugging and the headless smoke check
 }

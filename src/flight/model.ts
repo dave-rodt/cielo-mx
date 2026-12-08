@@ -1,11 +1,13 @@
 import { clamp, add, sub, norm, qRotate, qRotateInv, qIntegrate, qFromEuler, eulerFromQ, type V3, type Q } from './math';
 import { isa, RHO0 } from './atmosphere';
-import type { AircraftConfig } from './aircraft';
+import type { AircraftConfig, PropConfig } from './aircraft';
 
 const G = 9.80665, RE = 6378137, ALPHA_NEG = -0.25;
+// Piston engine speed from power 0..1: about 700 rpm at idle to 2,700 at full power (ESTIMATED range, for sound and the tachometer).
+export const pistonRpm = (power: number) => 700 + 2000 * power;
 
 export interface ControlInput { elev: number; ail: number; rud: number; throttle: number; brake: number } // elev +1 = pull (nose up)
-export interface Env { groundH: number; wind: V3; dT: number } // groundH = terrain height under the aircraft (ellipsoid m), NaN if unknown
+export interface Env { groundH: number; wind: V3; dT: number; qnhHpa?: number } // groundH = terrain height under the aircraft (ellipsoid m), NaN if unknown; qnhHpa = sea-level pressure
 
 export interface AeroIn { rho: number; a: number; sigma: number; V: number; alpha: number; beta: number; flapIdx: number; gearDown: boolean; thrustFrac: number;
   ge?: number } // ground effect: induced drag factor, 1 = out of ground effect (see groundEffect)
@@ -18,6 +20,16 @@ export interface AeroIn { rho: number; a: number; sigma: number; V: number; alph
 export function groundEffect(hM: number, spanM: number): number {
   const x = Math.max(0.03, hM / spanM);
   return clamp(1 - (1 - 1.32 * x) / (1.05 + 7.4 * x), 0, 1);
+}
+// Propeller thrust. In flight: thrust = efficiency x shaft power / airspeed. At low speed that formula grows without limit, so it
+// is capped by the static thrust from actuator-disk momentum theory, T0 = FM (2 rho A P^2)^(1/3) with figure of merit FM = 0.75
+// (estimated; typical for propellers). A supercharged engine keeps its rated power up to its critical altitude (sigmaCrit),
+// above that power falls with air density. Simplified: no torque, P-factor or slipstream effects.
+export function propThrust(p: PropConfig, thr: number, rho: number, sigma: number, V: number): number {
+  const P = p.powerW * thr * Math.min(1, sigma / p.sigmaCrit);
+  const A = Math.PI * p.diaM * p.diaM / 4;
+  const T0 = 0.75 * Math.cbrt(2 * rho * A * P * P);
+  return Math.min(T0, p.eff * P / Math.max(V, 1));
 }
 export interface AeroOut { L: number; D: number; Fy: number; T: number; CL: number; CD: number; aStall: number; clMax: number; cl0: number; mach: number }
 
@@ -36,19 +48,23 @@ export function aero(cfg: AircraftConfig, i: AeroIn): AeroOut {
   const CD = cfg.cd0 + (i.ge ?? 1) * CL * CL / (Math.PI * cfg.oswald * AR) + fl.dCd + (i.gearDown ? cfg.gearCd : 0) + wave;
   const qS = 0.5 * i.rho * i.V * i.V * cfg.wingAreaM2;
   const thr = cfg.idleFrac + (1 - cfg.idleFrac) * i.thrustFrac;
-  const T = cfg.thrustN * thr * Math.pow(i.sigma, cfg.thrustLapseExp) * Math.max(0.2, 1 - cfg.thrustMach1 * mach + cfg.thrustMach2 * mach * mach);
+  const T = cfg.prop ? propThrust(cfg.prop, thr, i.rho, i.sigma, i.V)
+    : cfg.thrustN * thr * Math.pow(i.sigma, cfg.thrustLapseExp) * Math.max(0.2, 1 - cfg.thrustMach1 * mach + cfg.thrustMach2 * mach * mach);
   return { L: qS * CL, D: qS * CD, Fy: -qS * cfg.cyBeta * i.beta, T, CL, CD, aStall, clMax, cl0, mach };
 }
 
 export interface Pose { lat: number; lon: number; h: number; psi: number; mslOffset: number;
   onGround: boolean; tasMps?: number; gammaRad?: number; gearDown?: boolean; flapIdx?: number; throttle?: number }
 
+// A tail-dragger's first wheel is behind the center of gravity (gear.wheels[0] is the nose or tail wheel).
+const tailWheel = (g: AircraftConfig['gear']) => g.wheels[0][0] < 0;
+
 export class FlightModel {
   lat = 0; lon = 0; h = 0; mslOffset = 0; // lat, lon in radians. h = ellipsoid height (m). MSL = h + mslOffset.
   vel: V3 = [0, 0, 0]; q: Q = [1, 0, 0, 0]; rates: V3 = [0, 0, 0]; // rates p, q, r (rad/s, body, relative to NED)
   throttle = 0; thrustFrac = 0; flapIdx = 0; gearDown = true; autoTrim = true; alphaTrim = 0;
   onGround = true; crashed: string | null = null; hardLanding = false; tailStrike = false; time = 0;
-  out = { windN: 0, windE: 0, ias: 0, tas: 0, mach: 0, alpha: 0, beta: 0, nz: 1, aglM: 0, stall: false, overspeed: false, vsMps: 0, groundSpeed: 0, aStall: 0 };
+  out = { windN: 0, windE: 0, ias: 0, tas: 0, mach: 0, alpha: 0, beta: 0, nz: 1, aglM: 0, stall: false, overspeed: false, vsMps: 0, groundSpeed: 0, aStall: 0, ny: 0 }; // ny = sideways load factor (g, + right)
 
   constructor(public cfg: AircraftConfig) {}
 
@@ -56,9 +72,9 @@ export class FlightModel {
     const c = this.cfg;
     this.lat = p.lat; this.lon = p.lon; this.h = p.h; this.mslOffset = p.mslOffset;
     this.crashed = null; this.hardLanding = false; this.tailStrike = false; this.time = 0;
-    this.gearDown = p.gearDown ?? true; this.flapIdx = p.flapIdx ?? 0; this.onGround = p.onGround;
+    this.gearDown = !!c.gear.fixed || (p.gearDown ?? true); this.flapIdx = p.flapIdx ?? 0; this.onGround = p.onGround;
     this.throttle = this.thrustFrac = p.throttle ?? 0; this.rates = [0, 0, 0];
-    if (p.onGround) { this.vel = [0, 0, 0]; this.q = qFromEuler(p.psi, 0, 0); this.alphaTrim = 0.05; return; }
+    if (p.onGround) { this.vel = [0, 0, 0]; this.q = qFromEuler(p.psi, c.gear.restPitchRad ?? 0, 0); this.alphaTrim = 0.05; return; }
     const V = p.tasMps ?? 70, g = p.gammaRad ?? 0;
     const air = isa(p.h + p.mslOffset);
     const fl = c.flaps[this.flapIdx];
@@ -75,7 +91,7 @@ export class FlightModel {
   }
 
   // Like the real weight-on-wheels switch: the gear cannot retract on the ground.
-  toggleGear() { if (this.gearDown && this.onGround) return; this.gearDown = !this.gearDown; }
+  toggleGear() { if (this.cfg.gear.fixed || this.gearDown && this.onGround) return; this.gearDown = !this.gearDown; }
   setFlaps(i: number) { this.flapIdx = clamp(i, 0, this.cfg.flaps.length - 1); }
 
   private crash(why: string) { if (!this.crashed) this.crashed = why; }
@@ -84,7 +100,7 @@ export class FlightModel {
     if (this.crashed) return;
     const cfg = this.cfg, m = cfg.massKg, S = cfg.wingAreaM2, k = cfg.ctrl;
     this.time += dt;
-    const air = isa(this.h + this.mslOffset, env.dT);
+    const air = isa(this.h + this.mslOffset, env.dT, env.qnhHpa);
     const eul = eulerFromQ(this.q);
     const vb = qRotateInv(this.q, sub(this.vel, env.wind));
     const V = norm(vb);
@@ -131,7 +147,9 @@ export class FlightModel {
       rCmd = c.rud * k.yawRate * ra + 2.0 * beta * clamp(eff, 0.3, 1.3);
     } else {
       const hs = Math.hypot(this.vel[0], this.vel[1]);
-      qCmd = c.elev * k.groundPitchRate * clamp(eff, 0, 1.2) - (eul.theta > 0.001 ? 0.06 * (1 - clamp(eff, 0, 1)) : 0);
+      // With little airflow the aircraft settles onto its wheels: nose wheel down (tricycle) or tail wheel down (tail-dragger, rest pitch > 0).
+      const rest = cfg.gear.restPitchRad ?? 0, dRest = eul.theta - rest;
+      qCmd = c.elev * k.groundPitchRate * clamp(eff, 0, 1.2) - (Math.abs(dRest) > 0.001 ? 0.06 * Math.sign(dRest) * (1 - clamp(eff, 0, 1)) : 0);
       pCmd = 0;
       rCmd = c.rud * k.steerRate * clamp(1 - hs / 60, 0.15, 1) * (hs > 0.3 ? 1 : 0);
     }
@@ -153,7 +171,8 @@ export class FlightModel {
     const o = this.out;
     o.windN = env.wind[0]; o.windE = env.wind[1];
     o.tas = V; o.ias = Math.sqrt(2 * qbar / RHO0); o.mach = V / air.a; o.alpha = alpha; o.beta = beta;
-    o.nz = -fb[2] / G; o.aglM = Number.isFinite(env.groundH) ? this.h - env.groundH : NaN;
+    // On the ground the wheels carry the rest of the weight (simplified: 1 g).
+    o.nz = this.onGround ? 1 : -fb[2] / G; o.ny = fb[1] / G; o.aglM = Number.isFinite(env.groundH) ? this.h - env.groundH : NaN;
     o.stall = alpha > 0.9 * A.aStall && !this.onGround; o.aStall = A.aStall;
     o.overspeed = o.ias * 1.94384 > cfg.vmoKt || o.mach > cfg.mmo;
     o.vsMps = -this.vel[2]; o.groundSpeed = Math.hypot(this.vel[0], this.vel[1]);
@@ -176,7 +195,7 @@ export class FlightModel {
     else if (!this.onGround) { // first touch
       if (sink > lim.crashSinkMps) this.crash('Landing too hard');
       else if (Math.abs(e.phi) > 0.35) this.crash('Touched down banked');
-      else if (e.theta < -0.09 && hs > 30) this.crash('Nose gear first');
+      else if (e.theta < -0.09 && hs > 30) this.crash(tailWheel(g) ? 'Propeller hit the ground' : 'Nose gear first');
       else if (sink > lim.hardLandingMps) this.hardLanding = true;
     }
     if (this.crashed) return;
@@ -190,7 +209,7 @@ export class FlightModel {
     let { psi, theta, phi } = e, changed = false;
     if (Math.min(clrs[1], clrs[2]) <= 0.05) {
       if (theta < 0) { theta = 0; this.rates[1] = Math.max(0, this.rates[1]); changed = true; }
-      if (theta > lim.tailStrikeRad) { theta = lim.tailStrikeRad; this.rates[1] = Math.min(0, this.rates[1]); this.tailStrike = true; changed = true; }
+      if (theta > lim.tailStrikeRad) { theta = lim.tailStrikeRad; this.rates[1] = Math.min(0, this.rates[1]); this.tailStrike = !tailWheel(g); changed = true; }
       phi *= Math.exp(-dt * 8); changed = true;
     }
     if (changed) this.q = qFromEuler(psi, theta, phi);

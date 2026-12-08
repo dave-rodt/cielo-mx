@@ -1,19 +1,20 @@
 import * as Cesium from 'cesium';
 import type { Q, V3 } from '../flight/math';
+import type { Shape } from '../flight/aircraft';
 
-// PLACEHOLDER jet drawn from boxes and cylinders (about 150 triangles). It is not a model of a real aircraft.
-// Real low-poly glTF models arrive in Phase 5. Body frame: x forward, y right, z down (up is -z).
+// PLACEHOLDER aircraft drawn from boxes and cylinders (a few hundred triangles), one outline per aircraft type (see Shape).
+// Real glTF models need a download by the user (see PROGRESS.md). Body frame: x forward, y right, z down (up is -z).
 const { Cartesian3, Matrix3, Matrix4, Color, GeometryInstance, BoxGeometry, CylinderGeometry, ColorGeometryInstanceAttribute, PerInstanceColorAppearance, Primitive } = Cesium;
 const VF = PerInstanceColorAppearance.VERTEX_FORMAT;
 
 const place = (rot: Cesium.Matrix3, x: number, y: number, z: number) => Matrix4.fromRotationTranslation(rot, new Cartesian3(x, y, z));
 const col = (c: Cesium.Color) => ({ color: ColorGeometryInstanceAttribute.fromColor(c) });
-const box = (dx: number, dy: number, dz: number, x: number, y: number, z: number, c: Cesium.Color, rotZ = 0) =>
+export const box = (dx: number, dy: number, dz: number, x: number, y: number, z: number, c: Cesium.Color, rotZ = 0) =>
   new GeometryInstance({ geometry: BoxGeometry.fromDimensions({ dimensions: new Cartesian3(dx, dy, dz), vertexFormat: VF }),
     modelMatrix: place(Matrix3.fromRotationZ(rotZ), x, y, z), attributes: col(c) });
 // Cylinder along the body x axis. top = the +x end.
-const cylX = (len: number, rTop: number, rBot: number, x: number, y: number, z: number, c: Cesium.Color) =>
-  new GeometryInstance({ geometry: new CylinderGeometry({ length: len, topRadius: rTop, bottomRadius: rBot, slices: 12, vertexFormat: VF }),
+const cylX = (len: number, rTop: number, rBot: number, x: number, y: number, z: number, c: Cesium.Color, slices = 12) =>
+  new GeometryInstance({ geometry: new CylinderGeometry({ length: len, topRadius: rTop, bottomRadius: rBot, slices, vertexFormat: VF }),
     modelMatrix: place(Matrix3.fromRotationY(Math.PI / 2), x, y, z), attributes: col(c) });
 const wheel = (x: number, y: number, z: number) =>
   new GeometryInstance({ geometry: new CylinderGeometry({ length: 0.25, topRadius: 0.3, bottomRadius: 0.3, slices: 10, vertexFormat: VF }),
@@ -21,32 +22,57 @@ const wheel = (x: number, y: number, z: number) =>
 
 export class AircraftView {
   private airframe: Cesium.Primitive; private gear: Cesium.Primitive;
-  constructor(private scene: Cesium.Scene) {
-    const white = Color.fromCssColorString('#f2f4f7'), blue = Color.fromCssColorString('#1d5fd1'),
+  private colors: Cesium.Color[] = []; private alpha = 1;
+  // translucent: allows setAlpha (Fly Alongside fades the real flight when its data is old). Costs a little: drawn in the translucent pass.
+  // cut: [x0, x1], a slice of the center fuselage drawn on its own, hidden from the cockpit so the code-built cockpit
+  // (globe/cockpit.ts) shows in its place. Used for the fighters, whose real nose and wings stay visible from the cockpit.
+  constructor(private scene: Cesium.Scene, sh: Shape, wheels: V3[], bodyColor = sh.body ?? '#f2f4f7', private translucent = false, cut?: [number, number]) {
+    const body = Color.fromCssColorString(bodyColor), accent = Color.fromCssColorString(sh.accent),
       grey = Color.fromCssColorString('#aab2bd'), dark = Color.fromCssColorString('#4a4f57');
-    const app = () => new PerInstanceColorAppearance({ translucent: false, closed: true });
-    this.airframe = new Primitive({ asynchronous: false, appearance: app(), geometryInstances: [
-      cylX(9, 0.85, 0.85, 0, 0, 0, white),            // fuselage, x -4.5 to 4.5
-      cylX(3, 0, 0.85, 6, 0, 0, blue),                // nose cone, tip at x 7.5
-      cylX(3.6, 0.85, 0.2, -6.3, 0, -0.1, white),     // tail cone, ends at x -8.1
-      box(2.2, 8, 0.2, -0.5, 4.1, 0.55, grey, 0.14),  // right wing (swept back)
-      box(2.2, 8, 0.2, -0.5, -4.1, 0.55, grey, -0.14),// left wing
-      box(2.2, 0.15, 2.8, -7.2, 0, -1.9, blue),       // tail fin
-      box(1.3, 5, 0.12, -7.5, 0, -3.3, grey),         // T-tail stabilizer
-      cylX(2.2, 0.4, 0.4, -5, 1.25, -0.1, dark),      // right engine
-      cylX(2.2, 0.4, 0.4, -5, -1.25, -0.1, dark),     // left engine
-    ] });
-    this.gear = new Primitive({ asynchronous: false, appearance: app(), geometryInstances: [
-      wheel(5.2, 0, 1.6), wheel(-0.9, -1.7, 1.6), wheel(-0.9, 1.7, 1.6),
-      box(0.12, 0.12, 1.3, 5.2, 0, 1.0, dark), box(0.12, 0.12, 1.3, -0.9, -1.7, 1.0, dark), box(0.12, 0.12, 1.3, -0.9, 1.7, 1.0, dark),
-    ] });
-    scene.primitives.add(this.airframe); scene.primitives.add(this.gear);
+    const app = () => new PerInstanceColorAppearance({ translucent, closed: true });
+    const L = sh.len, r = sh.r, mid = L * 0.55, nose = L * 0.17, tail = L - mid - nose; // fuselage split: nose, center, tail cone
+    const xf = L / 2 - nose - mid / 2; // center section's middle (x = 0 is the center of gravity, near mid-length)
+    const sw = sh.sweepDeg * Math.PI / 180, half = sh.span / 2 - r;
+    const wing = (side: number) => box(sh.chord, half, Math.max(0.12, r * 0.12), sh.wingX - Math.tan(sw) * half / 2, side * (r + half / 2), sh.wingZ, grey, side * sw);
+    const tx = -L / 2 + sh.chord * 0.6;
+    const c0 = xf - mid / 2, c1 = xf + mid / 2, [k0, k1] = cut ?? [c1, c1];
+    const parts = [
+      cylX(k0 - c0, r, r, (c0 + k0) / 2, 0, 0, body),
+      ...(k1 < c1 ? [cylX(c1 - k1, r, r, (k1 + c1) / 2, 0, 0, body)] : []),
+      cylX(nose, sh.engines === 'nose' ? r * 0.35 : 0, r, xf + mid / 2 + nose / 2, 0, 0, sh.engines === 'nose' ? body : accent),
+      cylX(tail, r, r * 0.25, xf - mid / 2 - tail / 2, 0, -r * 0.1, body),
+      wing(1), wing(-1),
+      box(sh.chord * 0.9, 0.15, sh.finH, tx, 0, -r - sh.finH / 2 + 0.2, accent),
+      box(sh.chord * 0.55, sh.span * 0.32, 0.12, tx - 0.2, 0, sh.tTail ? -r - sh.finH + 0.3 : -r * 0.2, grey),
+    ];
+    if (sh.engines === 'tail') for (const y of [-1, 1]) parts.push(cylX(L * 0.14, r * 0.45, r * 0.45, -L * 0.3, y * r * 1.5, -r * 0.1, dark));
+    if (sh.engines === 'wing') for (const y of [-1, 1]) parts.push(cylX(L * 0.11, r * 0.5, r * 0.45, sh.wingX + sh.chord * 0.6, y * sh.span * 0.17, sh.wingZ + r * 0.45, dark));
+    parts.forEach((p, i) => { p.id = i; this.colors.push(Color.fromBytes(...(p.attributes as { color: { value: Uint8Array } }).color.value)); });
+    this.airframe = new Primitive({ asynchronous: false, appearance: app(), geometryInstances: parts });
+    const g = wheels.flatMap(([x, y, z]) => [wheel(x, y, z - 0.3), box(0.12, 0.12, Math.max(0.2, z - 0.3 - r * 0.5), x, y, (z - 0.3 + r * 0.5) / 2, dark)]);
+    this.gear = new Primitive({ asynchronous: false, appearance: app(), geometryInstances: g });
+    // Spinning propeller: a faint disc (see-through, so the view ahead stays clear from the cockpit).
+    if (sh.engines === 'nose') this.prop = new Primitive({ asynchronous: false, appearance: new PerInstanceColorAppearance({ translucent: true, closed: true }),
+      geometryInstances: cylX(0.04, r * 1.9, r * 1.9, L / 2 + 0.05, 0, 0, Color.fromCssColorString('#2a2e33').withAlpha(0.1), 64) });
+    if (cut) this.cut = new Primitive({ asynchronous: false, appearance: app(), geometryInstances: cylX(k1 - k0, r, r, (k0 + k1) / 2, 0, 0, body) });
+    for (const p of [this.airframe, this.gear, this.prop, this.cut]) if (p) scene.primitives.add(p);
   }
-  update(m: Cesium.Matrix4, gearDown: boolean, visible: boolean) {
-    this.airframe.modelMatrix = m; this.gear.modelMatrix = m;
+  private prop: Cesium.Primitive | null = null; private cut: Cesium.Primitive | null = null;
+  private matrix = new Matrix4();
+  // Copies m: bodyFrame() returns one shared matrix that the next call overwrites (chase camera, other aircraft).
+  // inside: seen from the cockpit. Hides the cut slice and the propeller disc (its edges read as a polygon in front of the view).
+  update(m: Cesium.Matrix4, gearDown: boolean, visible: boolean, inside = false) {
+    Matrix4.clone(m, this.matrix);
+    this.airframe.modelMatrix = this.matrix; this.gear.modelMatrix = this.matrix;
     this.airframe.show = visible; this.gear.show = visible && gearDown;
+    for (const p of [this.prop, this.cut]) if (p) { p.modelMatrix = this.matrix; p.show = visible && !inside; }
   }
-  destroy() { this.scene.primitives.remove(this.airframe); this.scene.primitives.remove(this.gear); }
+  setAlpha(a: number) {
+    if (!this.translucent || Math.abs(a - this.alpha) < 0.02 || !this.airframe.ready) return;
+    this.alpha = a;
+    this.colors.forEach((c, i) => { this.airframe.getGeometryInstanceAttributes(i).color = ColorGeometryInstanceAttribute.toValue(c.withAlpha(a)); });
+  }
+  destroy() { for (const p of [this.airframe, this.gear, this.prop, this.cut]) if (p) this.scene.primitives.remove(p); }
 }
 
 // Body axes expressed in Earth-fixed (ECEF) coordinates, for the model matrix and cameras.

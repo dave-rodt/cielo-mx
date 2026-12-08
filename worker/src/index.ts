@@ -1,5 +1,5 @@
 // Cloudflare Worker: CORS proxy and cache for aviationweather.gov and live air traffic (neither allows browser cross-origin requests).
-// Routes: /awc/metar, /awc/taf, /awc/pirep, /traffic/area. Optional secret: ADSBLOL_KEY.
+// Routes: /awc/metar, /awc/taf, /awc/pirep, /traffic/area, /traffic/callsign/{CALLSIGN}. Optional secret: ADSBLOL_KEY.
 // Only the three paths below are passed through, with an allowlist of query parameters. It is not an open proxy.
 // Upstream limit: 100 requests/min (https://aviationweather.gov/data/api/). Responses are cached for 60 s at the edge,
 // so many users share one upstream request.
@@ -39,6 +39,8 @@ export default {
     if (req.method !== 'GET') return new Response('method not allowed', { status: 405, headers: cors });
     const url = new URL(req.url);
     if (url.pathname === '/traffic/area') return trafficRoute(url, env, ctx, cors);
+    const cs = url.pathname.match(/^\/traffic\/callsign\/([A-Z0-9]{3,8})$/);
+    if (cs) return callsignRoute(cs[1], env, ctx, cors);
     const m = url.pathname.match(/^\/awc\/(metar|taf|pirep)$/);
     if (!m) return new Response('not found', { status: 404, headers: cors });
     const allow = ROUTES[m[1]], up = new URL(UPSTREAM + m[1]);
@@ -85,6 +87,27 @@ async function trafficRoute(url: URL, env: Env, ctx: { waitUntil(p: Promise<unkn
       if (!old) return new Response(`traffic unavailable: ${(e as Error).message}`, { status: 502, headers: { ...cors, 'Retry-After': '30' } });
       res = old;
     }
+  }
+  const out = new Response(res.body, res);
+  for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
+  return out;
+}
+
+// One flight by its ADS-B callsign (Fly Alongside looks it up once, then follows it with /traffic/area).
+// adsb.lol /v2/callsign/{callsign} answers like /v2/point and gives an empty list when the flight is not airborne (checked
+// 2026-12-08). It sends no CORS headers, so browsers need this route. Cached 15 s; same ODbL notice as /traffic/area.
+async function callsignRoute(cs: string, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }, cors: Record<string, string>): Promise<Response> {
+  const cache = (caches as unknown as { default: Cache }).default, key = new Request(`https://cache.invalid/traffic/callsign/${cs}`);
+  let res = await cache.match(key);
+  if (!res) {
+    const headers: Record<string, string> = { 'User-Agent': UA };
+    if (env.ADSBLOL_KEY) headers['x-api-key'] = env.ADSBLOL_KEY;
+    const r = await fetch(`https://api.adsb.lol/v2/callsign/${cs}`, { headers });
+    if (!r.ok) return new Response(`traffic unavailable: adsb.lol ${r.status}`, { status: 502, headers: { ...cors, 'Retry-After': '30' } });
+    const t = parseAdsbLol(await r.json() as never);
+    const body = JSON.stringify({ ...t, license: 'ODbL 1.0', licenseUrl: 'https://opendatacommons.org/licenses/odbl/1.0/', attribution: 'Contains information from adsb.lol, which is made available under the ODbL.' });
+    res = new Response(body, { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=15' } });
+    ctx.waitUntil(cache.put(key, res.clone()));
   }
   const out = new Response(res.body, res);
   for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);

@@ -1,0 +1,48 @@
+{
+  "source": "https://github.com/c172p-team/c172p (GPL-2.0)",
+  "model": "Models/c172p.xml",
+  "keepTop": [
+    "c172p",
+    "OAT-object",
+    "PilotPedals",
+    "CoPilotPedals"
+  ],
+  "skipModels": [],
+  "skipObjects": [
+    "(?i)hotspot",
+    "(?i)blocker",
+    "^procedural_light",
+    "^BeaconOffX$",
+    "^PropellerCowlPlugs$",
+    "^landinglight$",
+    "^taxilight$",
+    "^DomeLight(White|Red)$",
+    "^courtesy",
+    "^glass_panel",
+    "^Glass(\\.\\d+)?$",
+    "^RollRefGlass$",
+    "^glas_.*interior|^glas_interior|_interior$",
+    "^Propeller$"
+  ],
+  "animProps": [
+    "fdm/jsbsim/velocities/vias-kts",
+    "instrumentation/altimeter/indicated-altitude-ft",
+    "instrumentation/vertical-speed-indicator/indicated-speed-fpm-final",
+    "instrumentation/attitude-indicator/indicated-pitch-deg",
+    "instrumentation/attitude-indicator/indicated-roll-deg",
+    "instrumentation/heading-indicator/indicated-heading-deg",
+    "autopilot/settings/heading-bug-deg",
+    "instrumentation/turn-indicator/indicated-turn-rate",
+    "instrumentation/slip-skid-ball/indicated-slip-skid",
+    "engines/engine[2]/rpm",
+    "surface-positions/left-aileron-pos-norm",
+    "surface-positions/right-aileron-pos-norm",
+    "surface-positions/elevator-pos-norm",
+    "surface-positions/rudder-pos-norm",
+    "surface-positions/flap-pos-norm"
+  ],
+  "keepNodes": [
+    "^Propeller\\.Fast$"
+  ],
+  "skipTextranslate": true
+}

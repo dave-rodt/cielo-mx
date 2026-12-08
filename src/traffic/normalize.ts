@@ -78,7 +78,19 @@ export function parseAdsbLol(j: { now?: number; ac?: Record<string, unknown>[] }
       cls: cls === 'unknown' && typeof a.t === 'string' && /^(A3|A2|B7|B3|E1|E2|CRJ|AT7|DH8)/i.test(a.t) ? 'large' : cls,
       ageS: num(a.seen_pos) ?? num(a.seen) ?? 0, source: 'adsb.lol' });
   }
-  return { source: 'adsb.lol', serverTime: Math.floor(nowMs / 1000), remaining: null, aircraft: out };
+  return { source: 'adsb.lol', serverTime: nowMs / 1000, remaining: null, aircraft: out };
+}
+
+// Ages in a reply count from serverTime, when the source built it. The Worker caches answers (20 s, its fallback copy up to
+// 10 minutes) and the browser may cache them too, so a reply can arrive well after serverTime. That time is added to every age;
+// without it the app drew aircraft up to about 30 s behind their real position (7 km at cruise) and they jumped ahead at each report.
+// It is measured with this device's clock (normally network-synced). A clock more than 5 s behind the server's, or so far ahead
+// that the reply would be older than the Worker ever serves it, is treated as wrong: the reply then counts as fresh.
+export const MAX_REPLY_AGE_S = 660;
+export function ageReply(r: TrafficReply, nowMs = Date.now()): { aircraft: Aircraft[]; clockOk: boolean } {
+  const extra = nowMs / 1000 - r.serverTime, clockOk = extra > -5 && extra < MAX_REPLY_AGE_S;
+  const add = clockOk ? Math.max(0, extra) : 0;
+  return { aircraft: add ? r.aircraft.map(a => ({ ...a, ageS: a.ageS + add })) : r.aircraft, clockOk };
 }
 
 export interface Box { lamin: number; lomin: number; lamax: number; lomax: number }

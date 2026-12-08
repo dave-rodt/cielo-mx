@@ -1,6 +1,6 @@
 import { AIRPORTS } from '../data/airports';
 import { distanceKm } from '../globe/geo';
-import { isa } from '../flight/atmosphere';
+import { isa, STD_HPA } from '../flight/atmosphere';
 import { fetchMetars, fetchMetarsBox, fetchPireps, fetchTaf, WX_BASE, type CloudLayer, type Metar, type Pirep } from './awc';
 import { fetchOm, type OmData } from './openmeteo';
 import { buildProfile, windAt, type WindProfile } from './wind';
@@ -13,7 +13,7 @@ export const DEFAULT_MANUAL: Manual = { windDir: 270, windKt: 10, gustKt: 0, vis
 // What the rest of the app reads. All numbers in SI.
 export interface Conditions {
   profile: WindProfile; gustMs: number; visM: number; clouds: CloudLayer[]; groundElevM: number;
-  dT: number; capeJkg: number; cloudPct: number; cb: boolean; surfaceWindMs: number; turbOverride: number | null; label: string; estimated: string[];
+  dT: number; qnhHpa: number; capeJkg: number; cloudPct: number; cb: boolean; surfaceWindMs: number; turbOverride: number | null; label: string; estimated: string[];
 }
 
 const REFRESH_MS = 10 * 60_000, MOVE_KM = 40, MAX_STATION_KM = 150, RETRY_MS = 30_000, KT = 0.514444;
@@ -80,7 +80,7 @@ export class Weather {
       const m = this.manual, sp = m.windKt * KT;
       const profile = buildProfile({ elevM: -500, speedMs: sp, dirDeg: m.windDir });
       const clouds: CloudLayer[] = m.cover === 'NONE' ? [] : [{ cover: m.cover, baseM: m.cloudBaseFt * 0.3048 }];
-      return { profile, gustMs: Math.max(sp, m.gustKt * KT), visM: m.visKm * 1000, clouds, groundElevM: 0, dT: 0, capeJkg: 0, cloudPct: m.cover === 'NONE' ? 0 : COVER_PCT[m.cover], cb: false, surfaceWindMs: sp, turbOverride: m.turb < 0 ? null : m.turb, label: 'MANUAL', estimated: [] };
+      return { profile, gustMs: Math.max(sp, m.gustKt * KT), visM: m.visKm * 1000, clouds, groundElevM: 0, dT: 0, qnhHpa: STD_HPA, capeJkg: 0, cloudPct: m.cover === 'NONE' ? 0 : COVER_PCT[m.cover], cb: false, surfaceWindMs: sp, turbOverride: m.turb < 0 ? null : m.turb, label: 'MANUAL', estimated: [] };
     }
     const mt = this.metar, om = this.om;
     const elev = mt?.elevM ?? om?.elevM ?? 0;
@@ -90,10 +90,14 @@ export class Weather {
     // Temperature offset from standard: sets air density (hot day = longer takeoff).
     let dT = 0;
     if (mt?.tempC != null) dT = mt.tempC + 273.15 - isa(mt.elevM).T; else if (om) dT = om.temp2mC + 273.15 - isa(om.elevM).T;
+    // Sea-level pressure: the METAR altimeter setting, else the model's mean sea-level pressure. Values outside 850-1100 hPa
+    // are treated as a broken report and ignored.
+    const okP = (v: number | null | undefined): v is number => typeof v === 'number' && v >= 850 && v <= 1100;
+    const qnhHpa = okP(mt?.altimHpa) ? mt.altimHpa : okP(om?.pressureMslHpa) ? om.pressureMslHpa : STD_HPA;
     return {
       profile, // An observed METAR wins over the model: no gust in the report means no gust. The model gust is used only without a METAR.
       gustMs: Math.max(speed, mt ? (mt.gustMs ?? speed) : (om?.gust10Ms ?? speed)), visM: mt ? (mt.visCapped ? 40000 : mt.visM) : 40000, clouds: mt?.clouds ?? [], groundElevM: elev,
-      dT, capeJkg: om?.capeJkg ?? 0, turbOverride: null, surfaceWindMs: speed,
+      dT, qnhHpa, capeJkg: om?.capeJkg ?? 0, turbOverride: null, surfaceWindMs: speed,
       cloudPct: mt ? Math.max(0, ...mt.clouds.map(c => COVER_PCT[c.cover])) : Math.max(om?.cloudLow ?? 0, om?.cloudMid ?? 0),
       cb: !!mt && /(FEW|SCT|BKN|OVC)\d{3}(CB|TCU)/.test(mt.raw), label: this.mode.toUpperCase(), estimated: est,
     };

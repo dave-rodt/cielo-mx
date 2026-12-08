@@ -4,6 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#1c4f9c" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <title>Cielo MX</title>
   <style>
     html, body, #globe { margin: 0; height: 100%; width: 100%; overflow: hidden; background: #000; font: 14px system-ui, sans-serif; }
@@ -35,11 +39,48 @@
     #wx { margin-top: 8px; font: 11px/1.3 ui-monospace, monospace; white-space: pre-wrap; opacity: .9; color: #b8e0ff; max-width: 230px; }
     #stats { margin-top: 8px; font: 12px ui-monospace, monospace; white-space: pre; opacity: .9; }
 
-    #hud { display: none; position: fixed; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 4;
-      background: rgba(10,14,20,.7); color: #eee; padding: 8px 10px; border-radius: 10px; pointer-events: none; text-align: left; }
-    #hudRow { display: flex; gap: 10px; align-items: center; }
-    #hudText { font: 12px/1.35 ui-monospace, monospace; white-space: pre; }
-    #hudWarn { color: #ff6b6b; font: bold 13px ui-monospace, monospace; min-height: 16px; margin-top: 4px; }
+    #hud { display: none; position: fixed; inset: 0; z-index: 4; pointer-events: none; color: #eee; }
+    #pfd { position: absolute; left: max(8px, env(safe-area-inset-left)); bottom: max(36px, env(safe-area-inset-bottom)); width: 300px; height: 166px; /* clear of the Cesium credit */
+      background: rgba(10,14,20,.55); border-radius: 8px; }
+    #hudInfo { position: absolute; right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); width: 372px;
+      display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; }
+    #hudInfo div { background: rgba(10,14,20,.6); border-radius: 5px; padding: 2px 6px; min-width: 40px; text-align: center; }
+    #hudInfo span { display: block; font: 9px system-ui; opacity: .7; letter-spacing: .04em; }
+    #hudInfo b { font: bold 12px ui-monospace, monospace; white-space: nowrap; }
+    #hudInfo div.ok b { color: #9cf09c; } #hudInfo div.warn b { color: #ffd166; } #hudInfo div.ap b { color: #e58ae5; }
+    #hudInfo p { flex-basis: 100%; margin: 2px 0 0; text-align: right; font: 11px ui-monospace, monospace; white-space: pre-line; text-shadow: 0 0 3px #000; }
+    #hudTop { position: absolute; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); text-align: center; text-shadow: 0 0 4px #000; }
+    #hudWarn { color: #ff6b6b; font: bold 15px ui-monospace, monospace; }
+    #hudMsg { color: #9cf09c; font: 12px ui-monospace, monospace; max-width: 420px; }
+    /* Touch screens: throttle, stick and buttons own the bottom, so the instruments go to the top (menu title left, map right). */
+    /* Cockpit view: the panel owns the bottom, so the readouts go to the top. */
+    #hud.ck #hudInfo, #hud.ck #hudTop { bottom: auto; right: auto; left: 50%; transform: translateX(-50%); }
+    #hud.ck #hudInfo { top: max(8px, env(safe-area-inset-top)); width: min(560px, calc(100% - 640px)); justify-content: center; }
+    #hud.ck #hudInfo p { text-align: center; } #hud.ck #hudTop { top: 120px; }
+    @media (pointer: coarse) {
+      #pfd { top: max(52px, env(safe-area-inset-top)); bottom: auto; width: 225px; height: 125px; }
+      #hudInfo { top: max(8px, env(safe-area-inset-top)); bottom: auto; right: auto; left: 50%; transform: translateX(-50%); width: min(440px, calc(100% - 560px)); justify-content: center; }
+      #hudInfo p { text-align: center; }
+      #hudTop { top: 120px; }
+    }
+    /* While flying on a Mac the menu folds to its title and the button bar hides with it (the keys still work). */
+    @media (pointer: fine) { body.flying:has(#panel.collapsed) #btns { display: none; } }
+    #panel.collapsed strong::after { content: '  ▸ menu (H)'; font-weight: normal; opacity: .7; font-size: 12px; }
+    @media (pointer: coarse) { #panel.collapsed strong::after { content: '  ▸ menu'; } }
+    #tabs { display: flex; gap: 3px; margin: 6px 0 4px; } #tabs button { flex: 1; font-size: 12px; padding: 6px 2px; margin: 0; background: #3a4656; }
+    #tabs button.on { background: #2b7de9; }
+    #panel { max-height: calc(100vh - 16px); overflow-y: auto; box-sizing: border-box; }
+    #panel input[type=text], #panel input:not([type]), #panel input[type=color] { width: 100%; box-sizing: border-box; font-size: 16px; padding: 6px; border-radius: 6px; border: 0; }
+    #panel input[type=color] { height: 34px; padding: 2px; }
+    #panel label.chk { display: flex; gap: 6px; align-items: center; font-size: 12px; opacity: .9; }
+    #panel .row button { margin-top: 4px; font-size: 13px; }
+    #alStatus, #alSummary, #lnOut { font: 11px/1.35 ui-monospace, monospace; white-space: pre-wrap; color: #b8e0ff; margin-top: 6px; word-break: break-all; }
+    #bindings { font-size: 12px; } #bindings div { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin: 2px 0; }
+    #bindings button { width: auto; font: 11px ui-monospace, monospace; padding: 3px 6px; margin: 0; background: #3a4656; min-width: 84px; }
+    #logbook { font: 11px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
+    #windowFrame { display: none; position: fixed; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
+    #windowFrame div { position: absolute; left: 50%; top: 46%; width: min(44vw, 56vh); height: min(62vh, 74vw); transform: translate(-50%, -50%);
+      border-radius: 44% / 34%; box-shadow: 0 0 0 100vmax #d9d4ca, inset 0 0 22px 12px rgba(40,40,40,.45); }
     #touch { position: fixed; inset: 0; z-index: 4; pointer-events: none; touch-action: none; user-select: none; -webkit-user-select: none; }
     #touch > * { pointer-events: auto; }
     #thr { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: max(70px, env(safe-area-inset-bottom)); width: 64px; height: 220px;
@@ -50,8 +91,13 @@
       background: rgba(10,14,20,.5); border: 2px solid #8895a7; border-radius: 50%; touch-action: none; }
     #knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; background: #2b7de9; }
     #thr.off, #stick.off { display: none; }
-    #btns { position: absolute; left: 50%; transform: translateX(-50%); bottom: max(8px, env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; max-width: 70%; }
+    #bottom { position: absolute; left: 50%; transform: translateX(-50%); bottom: max(8px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; gap: 8px; width: min(70%, calc(100% - 560px)); pointer-events: none; } /* clear of the menu panel and the stick */
+    #bottom > * { pointer-events: auto; }
+    #btns { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
     #btns button { font: 13px system-ui; padding: 8px 10px; border: 0; border-radius: 8px; background: rgba(43,125,233,.9); color: #fff; touch-action: none; }
+    #apBtns { display: flex; gap: 6px; }
+    #apBtns[hidden] { display: none; }
+    #apBtns button { font: 14px system-ui; padding: 10px 12px; border: 0; border-radius: 8px; background: rgba(150,60,200,.9); color: #fff; touch-action: none; }
     #tiltMsg { position: absolute; left: 50%; transform: translateX(-50%); bottom: 90px; max-width: 60%; text-align: center; color: #ffd166; font: 12px system-ui; }
     #panel.collapsed > :not(strong) { display: none; } #panel strong { cursor: pointer; }
     #notice { position: fixed; inset: 0; z-index: 10; display: none; background: rgba(0,0,0,.88); color: #eee;
@@ -64,33 +110,63 @@
   <div id="globe"></div>
   <div id="panel">
     <strong>Cielo MX</strong>
-    <label>Airport</label><select id="airport"></select>
-    <label>Runway</label><select id="runway"></select>
-    <button id="spawnGround">Spawn on runway</button>
-    <button id="spawnAir" class="alt">Spawn on 5 NM final</button>
-    <div id="status" style="min-height:16px;margin-top:6px;font-size:12px;color:#ffd166"></div>
-    <label>Quality</label><select id="preset"></select>
-    <label>Traffic</label>
-    <select id="trafficMode"><option value="on">Live aircraft (adsb.lol)</option><option value="off">Off</option></select>
-    <div id="tfcStatus"></div>
-    <label>2D map</label>
-    <select id="mapMode"><option value="on">On</option><option value="off">Off</option></select>
-    <label>Weather</label>
-    <select id="wxMode"><option value="live">Live (real)</option><option value="frozen">Frozen (last data)</option><option value="manual">Manual</option></select>
-    <div id="manual">
-      <label>Wind from (deg) / speed (kt) / gust (kt)</label>
-      <div class="row"><input id="mDir" type="number" min="0" max="360" value="270"><input id="mKt" type="number" min="0" max="80" value="10"><input id="mGust" type="number" min="0" max="100" value="0"></div>
-      <label>Visibility (km) / clouds / base (ft above ground)</label>
-      <div class="row"><input id="mVis" type="number" min="0.3" max="60" step="0.5" value="16"><select id="mCover"><option>NONE</option><option>FEW</option><option>SCT</option><option>BKN</option><option>OVC</option></select><input id="mBase" type="number" min="300" max="30000" step="100" value="4000"></div>
-      <label>Turbulence</label>
-      <select id="mTurb"><option value="-1">Estimated from weather</option><option value="0">None</option><option value="1">Light</option><option value="2">Moderate</option><option value="3">Severe</option></select>
-    </div>
-    <label>Time of day</label>
-    <select id="timeMode"><option value="real">Real time</option><option value="custom">Custom (local hour)</option></select>
-    <input id="hour" type="range" min="0" max="23.5" step="0.5" value="12"><span id="hourLbl"></span>
+    <div id="tabs"><button data-tab="fly" class="on">Fly</button><button data-tab="along">Alongside</button><button data-tab="set">Settings</button><button data-tab="log">Logbook</button></div>
+    <section data-tab="fly">
+      <label>Aircraft</label><select id="aircraft"></select>
+      <label>Airport</label><select id="airport"></select>
+      <label>Runway</label><select id="runway"></select>
+      <button id="spawnGround">Spawn on runway</button>
+      <button id="spawnAir" class="alt">Spawn on 5 NM final</button>
+      <div id="status" style="min-height:16px;margin-top:6px;font-size:12px;color:#ffd166"></div>
+      <label>Destination (optional)</label><select id="dest"><option value="">None</option></select>
+      <label>Traffic</label>
+      <select id="trafficMode"><option value="on">Live aircraft (adsb.lol)</option><option value="off">Off</option></select>
+      <div id="tfcStatus"></div>
+      <label>2D map</label>
+      <select id="mapMode"><option value="on">On</option><option value="off">Off</option></select>
+      <label>Weather</label>
+      <select id="wxMode"><option value="live">Live (real)</option><option value="frozen">Frozen (last data)</option><option value="manual">Manual</option></select>
+      <div id="manual">
+        <label>Wind from (deg) / speed (kt) / gust (kt)</label>
+        <div class="row"><input id="mDir" type="number" min="0" max="360" value="270"><input id="mKt" type="number" min="0" max="80" value="10"><input id="mGust" type="number" min="0" max="100" value="0"></div>
+        <label>Visibility (km) / clouds / base (ft above ground)</label>
+        <div class="row"><input id="mVis" type="number" min="0.3" max="60" step="0.5" value="16"><select id="mCover"><option>NONE</option><option>FEW</option><option>SCT</option><option>BKN</option><option>OVC</option></select><input id="mBase" type="number" min="300" max="30000" step="100" value="4000"></div>
+        <label>Turbulence</label>
+        <select id="mTurb"><option value="-1">Estimated from weather</option><option value="0">None</option><option value="1">Light</option><option value="2">Moderate</option><option value="3">Severe</option></select>
+      </div>
+      <label>Time of day</label>
+      <select id="timeMode"><option value="real">Real time</option><option value="custom">Custom (local hour)</option></select>
+      <input id="hour" type="range" min="0" max="23.5" step="0.5" value="12"><span id="hourLbl"></span>
+    </section>
+    <section data-tab="along" hidden>
+      <label>Flight number (VOI1234 or Y4 1234)</label><input id="alFlight" autocomplete="off" autocapitalize="characters" placeholder="VOI1234">
+      <label>Seat (optional, for the window view)</label><input id="alSeat" autocomplete="off" autocapitalize="characters" placeholder="23A">
+      <div class="row"><button id="alStart">Fly alongside</button><button id="alStop" class="alt">Stop</button></div>
+      <div id="alStatus"></div>
+      <label>Position</label>
+      <select id="alSlot"><option value="right">Right wing (100 m)</option><option value="left">Left wing (100 m)</option><option value="behind">Behind</option><option value="above">Above and behind</option></select>
+      <label class="chk"><input type="checkbox" id="alHold" checked> Formation hold (autopilot keeps position)</label>
+      <div class="row"><button id="alWindow" class="alt">Window seat view</button><button id="alLook" class="alt">Look by moving the iPad</button></div>
+      <div id="alSummary"></div>
+      <label>Make a link for a follower</label>
+      <div class="row"><input id="lnFlight" placeholder="Y4 1234" autocapitalize="characters"><input id="lnSeat" placeholder="23A" autocapitalize="characters"></div>
+      <button id="lnMake" class="alt">Copy share link</button><div id="lnOut"></div>
+    </section>
+    <section data-tab="set" hidden>
+      <label>Pilot name</label><input id="pilot" autocomplete="off" maxlength="24" placeholder="Captain">
+      <label>Aircraft color</label><input id="color" type="color" value="#f2f4f7">
+      <label>Quality</label><select id="preset"></select>
+      <label>Sound volume</label><input id="volume" type="range" min="0" max="1" step="0.05" value="0.7">
+      <label class="chk"><input type="checkbox" id="assist" checked> Assists: auto-trim and bank assist</label>
+      <label class="chk"><input type="checkbox" id="dynRes" checked> Lower resolution automatically when slow</label>
+      <label>Keys and controller</label>
+      <div id="bindings"></div>
+      <button id="bindReset" class="alt">Reset keys and controller</button>
+    </section>
+    <section data-tab="log" hidden><div id="logbook"></div></section>
     <div id="stats"></div>
     <div id="wx"></div>
-    <div id="credits">Weather: aviationweather.gov and <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0). Map: © OpenStreetMap contributors.</div>
+    <div id="credits">Weather: aviationweather.gov and <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0). Map: © OpenStreetMap contributors. Sounds are synthesized.</div>
   </div>
   <div id="right">
     <div id="map2d"></div>
@@ -98,10 +174,11 @@
     <div id="tfc">
       <div id="tfcText"></div>
       <div class="row"><button id="tfcFollow">Follow</button><button id="tfcClose" class="alt">Close</button></div>
-      <button id="tfcAlong" class="alt" disabled title="Comes in Phase 6">Fly alongside (Phase 6)</button>
+      <button id="tfcAlong" class="alt">Fly alongside</button>
     </div>
   </div>
-  <div id="hud"><div id="hudRow"><canvas id="adi" width="110" height="110"></canvas><div id="hudText"></div></div><div id="hudWarn"></div></div>
+  <div id="hud"><canvas id="pfd"></canvas><div id="hudInfo"><p></p></div><div id="hudTop"><div id="hudWarn"></div><div id="hudMsg"></div></div></div>
+  <div id="windowFrame"><div></div></div>
   <div id="touch"></div>
   <div id="notice"><div>
     <h3>Cesium ion token needed</h3>

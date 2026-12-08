@@ -6,18 +6,31 @@ import { RunwayView } from './runway';
 
 const NM = 1852;
 
+// World Terrain loading state. 'failed' when ion cannot be reached (offline, bad token): the globe stays a smooth ellipsoid and
+// spawns use it as the ground (see spawn). Cesium raises Terrain.errorEvent / readyEvent once (Terrain.js).
+export let terrainState: 'loading' | 'ready' | 'failed' = 'loading';
+
 export function createViewer(container: string): Cesium.Viewer {
+  // Cesium World Terrain (needs ion token). Vertex normals let the sun shade slopes; without them lighting is only day and night.
+  // The water mask lets Cesium draw moving waves on the sea (Globe.showWaterEffect, on for Medium and High; see applyPreset).
+  // https://cesium.com/learn/cesiumjs/ref-doc/global.html#createWorldTerrainAsync
+  const terrain = Cesium.Terrain.fromWorldTerrain({ requestVertexNormals: true, requestWaterMask: true });
+  terrain.readyEvent.addEventListener(() => { terrainState = 'ready'; });
+  terrain.errorEvent.addEventListener(() => { terrainState = 'failed'; });
+  const imagery = Cesium.ImageryLayer.fromWorldImagery({}); // satellite imagery via ion
   const viewer = new Cesium.Viewer(container, {
-    // Cesium World Terrain (needs ion token). Vertex normals let the sun shade slopes; without them lighting is only day and night.
-    // https://cesium.com/learn/cesiumjs/ref-doc/global.html#createWorldTerrainAsync
-    terrain: Cesium.Terrain.fromWorldTerrain({ requestVertexNormals: true }),
-    baseLayer: Cesium.ImageryLayer.fromWorldImagery({}), // satellite imagery via ion
+    terrain, baseLayer: imagery,
     baseLayerPicker: false, geocoder: false, homeButton: false, sceneModePicker: false, navigationHelpButton: false,
     animation: false, timeline: false, fullscreenButton: false, infoBox: false, selectionIndicator: false,
     requestRenderMode: false, useDefaultRenderLoop: false, // our own loop below, for the frame cap
   });
+  // On failure Cesium leaves scene.terrainProvider undefined, and then draws no globe at all: fall back to the smooth ellipsoid.
+  terrain.errorEvent.addEventListener(() => { viewer.scene.terrainProvider = new Cesium.EllipsoidTerrainProvider(); });
   startRenderLoop(viewer);
   viewer.scene.globe.depthTestAgainstTerrain = true;
+  // An imagery layer that fails to load (offline, no access) never becomes ready, and Cesium then draws no globe tiles at all
+  // (seen headless, Cesium 1.148): remove it. Without imagery the globe shows its base color, a dull green-brown reads as ground.
+  imagery.errorEvent.addEventListener(() => { viewer.imageryLayers.remove(imagery); viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#4a5440'); });
   // Mexico overview.
   viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(-101.5, 23.5, 3_500_000) });
   addAirportLabels(viewer);
@@ -32,11 +45,30 @@ let fpsCap = 0;
 // the orbit and tracked-entity cameras during the clock tick (CesiumWidget._onTick), before scene.preUpdate, so moving the
 // aircraft in preUpdate left those cameras aiming at last frame's position.
 export const beforeFrame = new Cesium.Event<() => void>();
+// Dynamic resolution: when frames come late for 2 s, draw fewer pixels (resolutionScale down 0.1, to half the preset's value);
+// when they are on time for 10 s, try one step up again. A step up that makes frames late again waits 60 s before the next try,
+// so it does not flip back and forth. Cheap devices keep their frame rate; fast ones keep full sharpness.
+export const dynRes = { on: true, base: 1, scale: 1, lastChange: 0, lastUpFailed: 0, upAt: -1 };
+function adjustResolution(viewer: Cesium.Viewer, avgMs: number, now: number) {
+  const budget = 1000 / (fpsCap || 60), d = dynRes;
+  if (!d.on) { if (d.scale !== d.base) viewer.resolutionScale = d.scale = d.base; return; }
+  if (avgMs > budget * 1.15 && d.scale > d.base * 0.5 + 0.01) {
+    if (d.upAt > 0 && now - d.upAt < 4000) d.lastUpFailed = now; // the last step up was too much
+    d.scale = Math.max(d.base * 0.5, d.scale - 0.1); d.lastChange = now; d.upAt = -1;
+  } else if (avgMs < budget * 1.05 && d.scale < d.base - 0.01 && now - d.lastChange > 10000 && now - d.lastUpFailed > 60000) {
+    d.scale = Math.min(d.base, d.scale + 0.1); d.lastChange = now; d.upAt = now;
+  } else return;
+  viewer.resolutionScale = d.scale;
+}
+
 function startRenderLoop(viewer: Cesium.Viewer) {
-  let last = -1e9;
+  let last = -1e9, winStart = 0, frames = 0;
   const loop = (t: number) => {
     if (viewer.isDestroyed()) return;
     if (!fpsCap || t - last >= 1000 / fpsCap - 4) {
+      // Average frame interval over 2 s windows (hidden tabs pause requestAnimationFrame, so skip windows longer than 4 s).
+      frames++;
+      if (t - winStart >= 2000) { if (t - winStart < 4000 && frames > 1) adjustResolution(viewer, (t - winStart) / frames, t); winStart = t; frames = 0; }
       last = t;
       try { beforeFrame.raiseEvent(); viewer.resize(); viewer.render(); }
       catch (e) { viewer.cesiumWidget.showErrorPanel('An error occurred while rendering. Rendering has stopped.', undefined, String((e as Error)?.stack ?? e)); return; }
@@ -46,18 +78,38 @@ function startRenderLoop(viewer: Cesium.Viewer) {
   requestAnimationFrame(loop);
 }
 
+// City lights at night: NASA Black Marble "Earth at Night", 500 m resolution, Cesium ion asset 3812 (Cesium 1.148.1
+// createDefaultImageryProviderViewModels.js). Drawn only on the night side: ImageryLayer dayAlpha 0, nightAlpha 1, which
+// "only takes effect when Globe#enableLighting is true" (https://cesium.com/learn/cesiumjs/ref-doc/ImageryLayer.html).
+// The ion account may need "Earth at Night" added from the Asset Depot to My Assets; without access the layer just fails. Cesium lights the night side
+// at 30% (GlobeFS.glsl: lambert * 0.9 + 0.3 with vertex normals), so brightness 3 brings the lights back to about full (taste value).
+// Created on first use (Medium and High), hidden on Low.
+let nightLayer: Cesium.ImageryLayer | null = null, nightFailed = false;
+function setCityLights(viewer: Cesium.Viewer, on: boolean) {
+  if (on && !nightLayer && !nightFailed) {
+    const l = nightLayer = Cesium.ImageryLayer.fromProviderAsync(Cesium.IonImageryProvider.fromAssetId(3812), { dayAlpha: 0, nightAlpha: 1, brightness: 3 });
+    // Offline or no access: no city lights. A failed layer must go, or the globe stops drawing (see createViewer).
+    l.errorEvent.addEventListener(() => { viewer.imageryLayers.remove(l); nightLayer = null; nightFailed = true; });
+    viewer.imageryLayers.add(l);
+  }
+  if (nightLayer) nightLayer.show = on;
+}
+
 export function applyPreset(viewer: Cesium.Viewer, name: PresetName) {
   const p = PRESETS[name];
+  setCityLights(viewer, p.cityLights);
   viewer.scene.globe.tileCacheSize = p.tileCacheSize;
   viewer.scene.globe.maximumScreenSpaceError = p.maxScreenSpaceError;
-  viewer.resolutionScale = p.resolutionScale;
+  viewer.resolutionScale = dynRes.base = dynRes.scale = p.resolutionScale; dynRes.lastChange = performance.now();
   viewer.scene.msaaSamples = p.msaa; // Cesium clamps this to what the GPU supports
+  viewer.scene.globe.showWaterEffect = p.water;
   fpsCap = p.fpsCap;
 }
 
+const airportEntities: { e: Cesium.Entity; large: boolean }[] = [];
 function addAirportLabels(viewer: Cesium.Viewer) {
   for (const a of AIRPORTS) {
-    viewer.entities.add({
+    airportEntities.push({ large: a.type === 'large_airport', e: viewer.entities.add({
       id: `apt-${a.icao}`,
       position: Cesium.Cartesian3.fromDegrees(a.lon, a.lat, a.elevM + 30),
       point: { pixelSize: 6, color: Cesium.Color.ORANGE, heightReference: Cesium.HeightReference.NONE,
@@ -66,14 +118,30 @@ function addAirportLabels(viewer: Cesium.Viewer) {
         outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new Cesium.Cartesian2(10, -2),
         horizontalOrigin: Cesium.HorizontalOrigin.LEFT, disableDepthTestDistance: Number.POSITIVE_INFINITY,
         distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, a.type === 'large_airport' ? 2_500_000 : 500_000) },
-    });
+    }) });
   }
+}
+
+// Labels while flying. Airports: only within 150 km (large) or 60 km (others), so far-away names do not pile up on the horizon;
+// from the globe view they show from far away. From the cockpit, airport labels are depth tested (the cockpit hides them, and
+// so does terrain) and runway names are hidden. Distances are taste values.
+let labelMode = '';
+export function setLabelMode(flying: boolean, cockpit: boolean) {
+  const key = `${flying}/${cockpit}`; if (key === labelMode) return; labelMode = key;
+  const depth = cockpit ? 0 : Number.POSITIVE_INFINITY;
+  for (const { e, large } of airportEntities) {
+    const ddc = new Cesium.DistanceDisplayCondition(0, flying ? (large ? 150_000 : 60_000) : (large ? 2_500_000 : 500_000));
+    e.point!.distanceDisplayCondition = new Cesium.ConstantProperty(ddc); e.label!.distanceDisplayCondition = new Cesium.ConstantProperty(ddc);
+    e.point!.disableDepthTestDistance = new Cesium.ConstantProperty(depth); e.label!.disableDepthTestDistance = new Cesium.ConstantProperty(depth);
+  }
+  runways?.setLabels(!cockpit);
 }
 
 // Runway surface, markings and PAPI are drawn only for the selected airport (keeps memory low). See runway.ts.
 let runways: RunwayView | null = null;
 export function showRunways(viewer: Cesium.Viewer, a: Airport) { runways?.destroy(); runways = new RunwayView(viewer, a); }
 export function setRunwayDaylight(b: number) { runways?.setDaylight(b); }
+export function setRunwayLights(on: boolean) { runways?.setLights(on); }
 
 // Runway heading is computed from the two threshold coordinates, not from the dataset's heading field,
 // because the dataset leaves some headings empty.
@@ -91,7 +159,7 @@ async function waitFor(cond: () => boolean, timeoutMs: number): Promise<boolean>
   return cond();
 }
 
-async function groundHeight(viewer: Cesium.Viewer, lat: number, lon: number, fallback: number): Promise<number> {
+export async function groundHeight(viewer: Cesium.Viewer, lat: number, lon: number, fallback: number): Promise<number> {
   try {
     const [c] = await Cesium.sampleTerrainMostDetailed(viewer.scene.terrainProvider, [Cesium.Cartographic.fromDegrees(lon, lat)]);
     return c.height ?? fallback;
@@ -132,8 +200,15 @@ export async function spawn(viewer: Cesium.Viewer, a: Airport, r: Runway, end: R
   let h = datasetM;
   try {
     // 2. Once World Terrain is ready, place again at the real terrain height.
-    const ready = await waitFor(() => id !== spawnId || !(viewer.scene.terrainProvider instanceof Cesium.EllipsoidTerrainProvider), 30_000);
-    if (ready && id === spawnId) { h = await groundHeight(viewer, tLat, tLon, datasetM); if (id === spawnId) place(h); }
+    await waitFor(() => id !== spawnId || terrainState !== 'loading', 30_000);
+    if (terrainState === 'failed') {
+      // No terrain (offline or no access to Cesium ion): the ground is the smooth globe surface, height 0. The caller keeps the
+      // airport's elevation as the sea-level offset, so altitude and air density stay right; only the scenery is flat.
+      if (id === spawnId) place(0);
+      status('No terrain (offline?): flying over a flat globe. Altitude and air density use the airport elevation.');
+      return { kind, lat, lon, headingDeg: hdg, groundH: 0, upM: up, datasetElevM: datasetM };
+    }
+    if (terrainState === 'ready' && id === spawnId) { h = await groundHeight(viewer, tLat, tLon, datasetM); if (id === spawnId) place(h); }
     // 3. Wait for the tiles around the camera, then place once more (the camera may have been moved while loading).
     await waitFor(() => id !== spawnId || viewer.scene.globe.tilesLoaded, 30_000);
     if (id === spawnId) {

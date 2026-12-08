@@ -1,9 +1,33 @@
 import type { V3 } from './math';
+import type { ModelSpec } from '../globe/aircraftModel';
 
 export interface FlapSetting { label: string; dCl0: number; dClMax: number; dCd: number }
 
+// Propeller engine. powerW: rated shaft power (all engines). sigmaCrit: air density ratio at the engine's critical altitude
+// (1 = no supercharger). diaM: propeller diameter. eff: propeller efficiency in flight.
+export interface PropConfig { powerW: number; sigmaCrit: number; diaM: number; eff: number }
+
+// Placeholder outline of an aircraft, in meters, body frame (x forward, y right, z down). ESTIMATED from the published length
+// and wingspan; not a model of the real aircraft's shape.
+export interface Shape {
+  len: number; r: number;              // fuselage length and radius
+  span: number; chord: number; sweepDeg: number; wingX: number; wingZ: number; // wing: span, mean chord, sweep, position
+  engines: 'tail' | 'wing' | 'nose';   // jets beside the rear fuselage, jets under the wings, or a propeller in the nose
+  tTail: boolean; finH: number;        // T-tail or a low tailplane; fin height
+  accent: string;                      // second color (nose, tail)
+  body?: string;                       // default main color (the player can change it)
+}
+
 export interface AircraftConfig {
-  id: string; name: string;
+  id: string; name: string; short: string;
+  prop?: PropConfig;   // propeller aircraft; without it the jet thrust fields below are used
+  vappKt: number;      // approach speed used for the 'Spawn on final' start (ESTIMATED unless cited)
+  cylinders?: number;  // piston engine cylinders, for the engine sound
+  autopilot: boolean;  // heading, altitude and speed hold (the brief asks for it on the two jets)
+  // eye: pilot's eye in body coordinates (m). chase: chase camera offset (m). Both ESTIMATED from the aircraft's size.
+  view: { eye: V3; chase: V3 };
+  shape: Shape;
+  model?: ModelSpec;    // real 3D model (otherwise the placeholder built from shape)
   massKg: number; wingAreaM2: number; wingspanM: number; wingZ: number; // wingZ: wing below the center of gravity (m, body z), for ground effect
   cl0: number; clAlpha: number; clMax: number; cd0: number; oswald: number; cyBeta: number;
   thrustN: number; thrustLapseExp: number; thrustMach1: number; thrustMach2: number; idleFrac: number; spoolTau: number;
@@ -11,45 +35,128 @@ export interface AircraftConfig {
   vmoKt: number; mmo: number; nMax: number; nMin: number;
   ctrl: { alphaRange: number; kAlpha: number; pitchRate: number; rollRate: number; yawRate: number; qRef: number;
           groundPitchRate: number; steerRate: number };
-  gear: { wheels: V3[]; belly: V3[]; tips: V3[]; cgHeightM: number };
+  // wheels: [nose or tail wheel, left main, right main] contact points. restPitchRad: pitch at rest on the ground (> 0 nose up).
+  // fixed: the gear does not retract.
+  gear: { wheels: V3[]; belly: V3[]; tips: V3[]; cgHeightM: number; restPitchRad?: number; fixed?: boolean };
   limits: { hardLandingMps: number; crashSinkMps: number; tailStrikeRad: number };
   brakeMu: number; rollMu: number;
 }
 
-const LB = 0.45359237, FT2 = 0.09290304, FT = 0.3048, LBF = 4.4482216;
+const LB = 0.45359237, FT2 = 0.09290304, FT = 0.3048;
 
-// Cessna Citation CJ3+ (Model 525B), light business jet.
-// VERIFIED (Plane & Pilot spec tables, https://planeandpilotmag.com/citation-cj3/, article dated 2015-04-28):
-//   wing area 294.1 ft2, wingspan 53.3 ft, length 51.1 ft, max takeoff weight 13,870 lb, max landing weight 12,750 lb,
-//   standard empty weight 8,380 lb, 2 x Williams FJ44-3A at 2,820 lbf, max cruise 415 kt, max operating altitude 45,000 ft,
-//   Vmo 278 KIAS / Mmo 0.737, sea-level takeoff field length 3,180 ft (used as a test ceiling, not as a model input).
-// ESTIMATED (no source found; tuned to be believable, labeled "estimated" in the UI):
-//   everything under aero coefficients, flaps, control rates, gear geometry, loading, thrust lapse, stall speeds.
-//   Stall speed is NOT published in the sources read. It is derived from wing loading and the assumed CLmax values below.
-export const CJ3: AircraftConfig = {
-  id: 'cj3', name: 'Citation CJ3+ (generic light jet)',
-  massKg: 5700,                       // ESTIMATED: empty 3,801 kg + crew, passengers, bags and about 1,400 kg fuel (12,566 lb). Fuel burn not modeled yet.
-  wingAreaM2: 294.1 * FT2, wingspanM: 53.3 * FT, wingZ: 0.55, // wingZ ESTIMATED (low wing)
-  cl0: 0.2, clAlpha: 5.1, clMax: 1.5, cd0: 0.022, oswald: 0.8, cyBeta: 0.7,         // ESTIMATED
-  thrustN: 2 * 2820 * LBF, thrustLapseExp: 0.45, thrustMach1: 1.2, thrustMach2: 0.5, idleFrac: 0.06, spoolTau: 1.8, // thrust = static * (1 - 1.2 M + 0.5 M^2) * sigma^0.45. ESTIMATED; tuned so cruise matches 415 kt max cruise and climb is about 3,500-4,500 fpm
+
+const HP = 745.7;
+// Body z of a wheel that touches the ground when the aircraft rests at pitch theta with its center of gravity hM above the
+// ground (tail-draggers): ground "down" distance of a body point is z cos(theta) - x sin(theta).
+const restZ = (x: number, hM: number, theta: number) => (hM + x * Math.sin(theta)) / Math.cos(theta);
+
+// Airbus A320neo, the airliner of the brief (and the real flight in Fly Alongside).
+// VERIFIED:
+//   Airbus "Aircraft Characteristics - Airport and Maintenance Planning" A320, rev May 2023 (AC),
+//   https://www.airbus.com/sites/default/files/2023-05/Airbus-techdata-AC-A320_0523.pdf : span with sharklets 35.80 m (2-2-0),
+//   length 37.57 m (2-2-0), final approach speed 131.5 kt at 67,400 kg (3-5-0), pilot eye 2.41 m behind the nose, 4.56 m above
+//   the ground, 0.53 m off the centerline (4-4-0, "approximate").
+//   EASA type certificate data sheet EASA.A.064 issue 63, https://www.easa.europa.eu/en/downloads/16507/en : MTOW 79,000 kg,
+//   MLW up to 68,400 kg, MZFW 65,300 kg, VMO 350 kt / MMO 0.82, max operating altitude 39,100 ft (39,800 or 41,000 with mods),
+//   flap settings CONF 1+F, 2, 3, FULL.
+//   CFM LEAP-1A26 takeoff thrust 120.6 kN, EASA.E.110 issue 14, https://www.easa.europa.eu/en/downloads/20086/en
+// ESTIMATED: wing area 122.6 m2 (the commonly quoted figure; not in the Airbus or EASA documents read), weight 66,000 kg,
+//   aero coefficients (clean and FULL CLmax chosen so the stall in FULL at 67,400 kg is about 107 kt = 131.5 / 1.23),
+//   thrust lapse, control rates, gear geometry (wheelbase about 12.6 m), heights.
+export const A320: AircraftConfig = {
+  id: 'a320', name: 'Airbus A320neo (generic)', short: 'A320neo', autopilot: true, vappKt: 135,
+  view: { eye: [37.57 / 2 - 2.41, -0.53, 3.2 - 4.56], chase: [-70, 0, -16] },
+  shape: { len: 37.57, r: 1.98, span: 35.8, chord: 3.6, sweepDeg: 25, wingX: -1.5, wingZ: 1.0, engines: 'wing', tTail: false, finH: 5.5, accent: '#6c2d91', body: '#f4f4f6' },
+  massKg: 66000, wingAreaM2: 122.6, wingspanM: 35.8, wingZ: 1.9,
+  cl0: 0.25, clAlpha: 5.5, clMax: 1.45, cd0: 0.019, oswald: 0.8, cyBeta: 0.8,
+  thrustN: 2 * 120600, thrustLapseExp: 0.75, thrustMach1: 1.0, thrustMach2: 0.45, idleFrac: 0.05, spoolTau: 2.5,
   flaps: [
     { label: '0', dCl0: 0, dClMax: 0, dCd: 0 },
-    { label: '15', dCl0: 0.3, dClMax: 0.4, dCd: 0.012 },   // ESTIMATED detents
-    { label: '35', dCl0: 0.55, dClMax: 0.7, dCd: 0.06 },
+    { label: '1+F', dCl0: 0.3, dClMax: 0.6, dCd: 0.01 },
+    { label: '2', dCl0: 0.5, dClMax: 1.0, dCd: 0.025 },
+    { label: '3', dCl0: 0.65, dClMax: 1.2, dCd: 0.04 },
+    { label: 'FULL', dCl0: 0.85, dClMax: 1.45, dCd: 0.07 },
   ],
-  gearCd: 0.015, machCrit: 0.70, waveCoef: 60,
-  vmoKt: 278, mmo: 0.737,
-  nMax: 3.5, nMin: -1.2,              // ESTIMATED envelope protection, not a structural limit
-  ctrl: { alphaRange: 0.14, kAlpha: 3.0, pitchRate: 0.35, rollRate: 0.75, yawRate: 0.3, qRef: 0.5 * 1.225 * 70 * 70,
-          groundPitchRate: 0.14, steerRate: 0.5 },
-  gear: {
-    // body frame: x forward, y right, z down, origin at the center of gravity. ESTIMATED from the 51.1 ft length.
-    wheels: [[5.2, 0, 1.9], [-0.9, -1.7, 1.9], [-0.9, 1.7, 1.9]],
-    belly: [[4.2, 0, 1.1], [-3.5, 0, 1.1]],
-    tips: [[-0.8, -8.1, 0.3], [-0.8, 8.1, 0.3]],
-    cgHeightM: 1.9,
-  },
-  limits: { hardLandingMps: 2.5, crashSinkMps: 4.5, tailStrikeRad: 11 * Math.PI / 180 }, // ESTIMATED
-  brakeMu: 0.42, rollMu: 0.025,
+  gearCd: 0.012, machCrit: 0.76, waveCoef: 40,
+  vmoKt: 350, mmo: 0.82,
+  nMax: 2.5, nMin: -1.0,
+  ctrl: { alphaRange: 0.14, kAlpha: 2.2, pitchRate: 0.2, rollRate: 0.4, yawRate: 0.15, qRef: 0.5 * 1.225 * 75 * 75, groundPitchRate: 0.06, steerRate: 0.3 },
+  gear: { wheels: [[11.0, 0, 3.2], [-1.6, -3.8, 3.2], [-1.6, 3.8, 3.2]], belly: [[8, 0, 1.9], [-8, 0, 1.9]], tips: [[-6, -17.9, -0.3], [-6, 17.9, -0.3]], cgHeightM: 3.2 },
+  limits: { hardLandingMps: 3.0, crashSinkMps: 4.6, tailStrikeRad: 11 * Math.PI / 180 },
+  brakeMu: 0.4, rollMu: 0.02,
 };
-void LB; void FT;
+
+// Cessna 172P Skyhawk (1981-1986), the classic four-seat trainer. 3D model and cockpit: FlightGear c172p (GPL-2.0, see CREDITS.md).
+// VERIFIED: max weight 2,400 lb (normal category), Lycoming O-320-D2J 160 hp at 2,700 rpm, propeller 75 in, flaps 0-30 degrees
+//   (FAA TCDS 3A12 rev. 84, https://dyzz9obi78pm5.cloudfront.net/app/image/id/615b6a6626e5f007327b23d1/n/3a12-rev-84.pdf);
+//   wing area 174 ft2, Vne 152 KCAS, Vfe 10 deg 108 KCAS and 10-30 deg 84 KCAS, load factor +3.8/-1.52 g, power-off stall at
+//   2,400 lb 51-52 KCAS flaps up, 48-49 flaps 10, 46 flaps 30, sea-level climb 700 ft/min, top speed 123 kt at sea level (with
+//   wheel fairings), service ceiling 13,000 ft, takeoff ground roll 890 ft, normal approach 60-70 KIAS with flaps 30
+//   (Cessna 1986 Model 172P POH, https://www.highspeedaviationservices.com/wp-content/uploads/2025/09/POH-1986-172P.pdf);
+//   span 36 ft (1981 POH, https://www.lsvr.de/de/wp-content/uploads/2019/10/POH-Cessna-172-P-D-EKRM.pdf).
+//   Center of gravity, eye and wheel contact points from FlightGear's JSBSim file (c172p.xml: CG 39.06/0/25 in, gear contacts,
+//   visual reference point 34/0/35.75 in), which match the 3D model's wheels to 1 cm.
+// ESTIMATED: drag, lift slope and propeller efficiency. The model has one constant efficiency; a fixed-pitch propeller turns
+//   slower in the climb, so the efficiency (0.59) and drag (0.025 with the gear) are the one pair that gives both the POH top
+//   speed and climb rate. Also estimated: flap lift and drag, control rates,
+//   tail strike angle (13 degrees, from the model's tail cone). Stall lift per flap setting comes from the POH stall speeds (KCAS).
+// Model frame to body frame: body = (0.129 - x, y, -0.273 - z) m (center of gravity in the model frame: x 0.129, z -0.273).
+const C172_REST = Math.atan2(1.151 - 1.024, 1.179 + 0.463); // nose wheel contact is 12.7 cm lower than the mains: about 4.4 degrees nose up
+export const C172: AircraftConfig = {
+  id: 'c172', name: 'Cessna 172P Skyhawk', short: 'C172P', autopilot: true, vappKt: 65, cylinders: 4,
+  prop: { powerW: 160 * HP, sigmaCrit: 1, diaM: 75 * 0.0254, eff: 0.59 },
+  view: { eye: [-0.231, -0.21, -0.546], chase: [-13, 0, -3.2] },
+  shape: { len: 8.2, r: 0.6, span: 11.0, chord: 1.5, sweepDeg: 0, wingX: -0.5, wingZ: -0.75, engines: 'nose', tTail: false, finH: 1.5, accent: '#1d3f8a' },
+  model: { url: 'models/c172p.glb', cg: [0.129, -0.273], interior: true, hideInside: ['Propeller.Fast'] },
+  massKg: 2400 * LB, wingAreaM2: 174 * FT2, wingspanM: 36 * FT, wingZ: -0.72, // high wing, 0.72 m above the center of gravity
+  cl0: 0.3, clAlpha: 4.6, clMax: 1.57, cd0: 0.017, oswald: 0.72, cyBeta: 0.6,
+  thrustN: 0, thrustLapseExp: 0, thrustMach1: 0, thrustMach2: 0, idleFrac: 0.06, spoolTau: 0.3,
+  flaps: [{ label: '0', dCl0: 0, dClMax: 0, dCd: 0 }, { label: '10', dCl0: 0.2, dClMax: 0.2, dCd: 0.008 },
+    { label: '20', dCl0: 0.38, dClMax: 0.28, dCd: 0.025 }, { label: '30', dCl0: 0.5, dClMax: 0.36, dCd: 0.05 }],
+  gearCd: 0.008, machCrit: 0.7, waveCoef: 0,
+  vmoKt: 152, mmo: 0.4,
+  nMax: 3.8, nMin: -1.52,
+  ctrl: { alphaRange: 0.22, kAlpha: 3.5, pitchRate: 0.5, rollRate: 0.8, yawRate: 0.4, qRef: 0.5 * 1.225 * 50 * 50, groundPitchRate: 0.25, steerRate: 0.6 },
+  gear: { wheels: [[1.179, 0, 1.151], [-0.463, -1.092, 1.024], [-0.463, 1.092, 1.024]],
+    belly: [[1.0, 0, 0.85], [-3.0, 0, 0.5]], tips: [[0.01, -5.5, -0.81], [0.01, 5.5, -0.81]],
+    cgHeightM: 1.024 * Math.cos(C172_REST) + 0.463 * Math.sin(C172_REST), restPitchRad: C172_REST, fixed: true },
+  limits: { hardLandingMps: 2.5, crashSinkMps: 4.0, tailStrikeRad: 13 * Math.PI / 180 },
+  brakeMu: 0.4, rollMu: 0.02,
+};
+
+
+// North American P-51D Mustang.
+// VERIFIED: max speed 442 mph at 26,000 ft (Wright Field test of P-51D-15 44-15342, 1945,
+//   http://www.wwiiaircraftperformance.org/mustang/p51d-15342.html); takeoff weight 9,611 lb, sea-level climb 3,410 ft/min,
+//   stall 95.4 mph at 9,071 lb (NAA report NA-46-130, http://www.wwiiaircraftperformance.org/mustang/p-51d-na-46-130.html);
+//   span 37 ft, wing area 235 ft2, length 32 ft 3 in (https://warbirdsresourcegroup.org/URG/p51mustang_specifications.html);
+//   takeoff power 1,490 hp, propeller 11 ft 2 in (https://mustangsmustangs.com/p-51/variants/p51k).
+// ESTIMATED: weight 9,700 lb; full throttle = 1,490 hp held to about 25,000 ft (two-stage supercharger, simplified; war
+//   emergency power not modeled); the source's stall speed is taken as gear and flaps down (FULL CLmax 1.66); dive and Mach
+//   limits; flap detents; control rates; gear geometry; 11 degree three-point attitude.
+const P51_REST = 11 * Math.PI / 180, P51_H = 1.9;
+export const P51: AircraftConfig = {
+  id: 'p51', name: 'North American P-51D Mustang', short: 'P-51D', autopilot: false, vappKt: 105, cylinders: 12,
+  prop: { powerW: 1490 * HP, sigmaCrit: 0.448, diaM: (11 + 2 / 12) * FT, eff: 0.8 },
+  view: { eye: [-0.3, 0, -1.0], chase: [-20, 0, -5] },
+  shape: { len: 9.83, r: 0.65, span: 11.28, chord: 2.0, sweepDeg: 0, wingX: 0.6, wingZ: 0.45, engines: 'nose', tTail: false, finH: 1.6, accent: '#c62828', body: '#c3c9cf' },
+  massKg: 9700 * LB, wingAreaM2: 235 * FT2, wingspanM: 37 * FT, wingZ: 0.45,
+  cl0: 0.15, clAlpha: 4.9, clMax: 1.5, cd0: 0.0165, oswald: 0.8, cyBeta: 0.6,
+  thrustN: 0, thrustLapseExp: 0, thrustMach1: 0, thrustMach2: 0, idleFrac: 0.05, spoolTau: 0.5,
+  flaps: [{ label: '0', dCl0: 0, dClMax: 0, dCd: 0 }, { label: '25', dCl0: 0.25, dClMax: 0.1, dCd: 0.015 }, { label: '50', dCl0: 0.45, dClMax: 0.16, dCd: 0.05 }],
+  gearCd: 0.02, machCrit: 0.7, waveCoef: 60,
+  vmoKt: 439, mmo: 0.75,
+  nMax: 6, nMin: -3,
+  ctrl: { alphaRange: 0.2, kAlpha: 3.5, pitchRate: 0.6, rollRate: 1.5, yawRate: 0.5, qRef: 0.5 * 1.225 * 55 * 55, groundPitchRate: 0.22, steerRate: 0.6 },
+  gear: { wheels: [[-4.3, 0, restZ(-4.3, P51_H, P51_REST)], [0.9, -1.8, restZ(0.9, P51_H, P51_REST)], [0.9, 1.8, restZ(0.9, P51_H, P51_REST)]],
+    belly: [[2.5, 0, 0.9], [-4.5, 0, 0.7]], tips: [[0.4, -5.6, 1.0], [0.4, 5.6, 1.0]], cgHeightM: P51_H, restPitchRad: P51_REST },
+  limits: { hardLandingMps: 3.0, crashSinkMps: 5.0, tailStrikeRad: P51_REST },
+  brakeMu: 0.35, rollMu: 0.03,
+};
+
+export const AIRCRAFT: AircraftConfig[] = [C172, A320, P51];
+
+// Level-flight 1 g stall speed as indicated airspeed (kt): lift at the highest lift coefficient of this flap setting equals weight
+// (sea-level density, so it is the same at every altitude in IAS). ESTIMATED: it uses the estimated clMax values above.
+export const stallIasKt = (cfg: AircraftConfig, massKg: number, flapIdx: number) =>
+  Math.sqrt(2 * massKg * 9.80665 / (1.225 * cfg.wingAreaM2 * (cfg.clMax + cfg.flaps[flapIdx].dClMax))) * 1.94384;

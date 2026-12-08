@@ -7,11 +7,17 @@ export const RHO0 = P0 / (R * T0);
 export interface Air { T: number; p: number; rho: number; a: number; sigma: number }
 
 // altM = altitude above mean sea level. dT = temperature offset from ISA (K), e.g. +15 on a hot day.
-export function isa(altM: number, dT = 0): Air {
+// qnhHpa = sea-level pressure (the METAR altimeter setting). Pressure at every altitude scales by qnh / 1013.25. That is the
+// standard pressure-altitude relation, h_ft = (1 - (p / 1013.25)^0.190284) x 145366.45 (NWS,
+// https://www.weather.gov/media/epz/wxcalc/pressureAltitude.pdf), with 1013.25 replaced by QNH (our derivation). With it, an
+// altimeter set to QNH would read this model's altitude exactly (no temperature error is modeled).
+export const STD_HPA = 1013.25;
+export function isa(altM: number, dT = 0, qnhHpa = STD_HPA): Air {
   const h = Math.min(Math.max(altM, -500), 20000);
   let Tstd: number, p: number;
   if (h <= H_TROP) { Tstd = T0 - LAPSE * h; p = P0 * Math.pow(Tstd / T0, G0 / (R * LAPSE)); }
   else { Tstd = T_STRAT; p = P_TROP * Math.exp(-G0 * (h - H_TROP) / (R * T_STRAT)); }
+  p *= qnhHpa / STD_HPA;
   const T = Tstd + dT, rho = p / (R * T);
   return { T, p, rho, a: Math.sqrt(1.4 * R * T), sigma: rho / RHO0 };
 }

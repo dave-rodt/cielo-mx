@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import metarJson from './fixtures/metar.json';
 import omJson from './fixtures/openmeteo.json';
 import { parseMetar, parseMetars, parsePireps } from '../src/weather/awc';
+import { Weather } from '../src/weather/weather';
 import { parseOm, omUrl } from '../src/weather/openmeteo';
 import { Gusts, mulberry32 } from '../src/weather/turbulence';
 import { windVector, buildProfile, windAt } from '../src/weather/wind';
@@ -97,5 +98,15 @@ describe('turbulence estimate', () => {
   it('manual override wins, and category bounds are 0.1 / 0.3 / 0.5', () => {
     expect(estimateTurbulence({ ...calm, override: 3 }).level).toBe('severe');
     expect([0.05, 0.1, 0.3, 0.5].map(levelOf)).toEqual(['none', 'light', 'moderate', 'severe']);
+  });
+});
+
+describe('sea-level pressure (QNH)', () => {
+  const base = parseMetars(metarJson)[0];
+  it('uses the METAR altimeter, then the model, then standard; ignores impossible values', () => {
+    const w = new Weather(), om = parseOm(omJson)!;
+    w.metar = { ...base, altimHpa: 1021 }; expect(w.conditions.qnhHpa).toBe(1021);
+    w.metar = { ...base, altimHpa: 30.1 }; w.om = { ...om, pressureMslHpa: 1008 }; expect(w.conditions.qnhHpa).toBe(1008); // inches, not hPa
+    w.metar = undefined; w.om = undefined; expect(w.conditions.qnhHpa).toBe(1013.25);
   });
 });

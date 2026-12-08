@@ -5,13 +5,26 @@
 | OurAirports data | Airports and runways | Public domain | https://ourairports.com/data/ |
 | CesiumJS | Globe renderer | Apache-2.0 | https://github.com/CesiumGS/cesium |
 | Cesium ion (World Terrain, imagery) | Terrain and satellite imagery | Free community tier, requires attribution (shown by the Cesium credit bar) | https://ion.cesium.com |
-| Citation CJ3+ specifications | Flight model numbers (wing area, weights, thrust, speeds) | Facts, cited in src/flight/aircraft.ts | Plane & Pilot, https://planeandpilotmag.com/citation-cj3/ (2015-04-28) |
+| Cessna 172P specifications | Flight model | Facts, cited in src/flight/aircraft.ts | FAA TCDS 3A12 rev 84, Cessna 172P POH (1981, 1986), JSBSim c172p.xml (geometry, CG, gear points) |
 | aviationweather.gov Data API | METAR, TAF, PIREP | US government data, no terms page found; limit 100 requests/min, custom User-Agent requested, no browser CORS | https://aviationweather.gov/data/api/ |
 | Open-Meteo | Winds at pressure levels, CAPE, cloud cover | CC BY 4.0, free tier NON-COMMERCIAL only (600/min, 10,000/day) | https://open-meteo.com/en/terms |
 | EDR turbulence categories | Turbulence labels | 2001 ICAO mid-size values as quoted by UCAR (0.1 / 0.3 / 0.5) | https://cpaess.ucar.edu/sites/default/files/2023-08/Sharman-Bob.pdf |
 | adsb.lol API | Live aircraft positions | ODbL 1.0 (show "adsb.lol"), 500 requests/day per IP without a key | https://www.adsb.lol/docs/open-data/api/ |
 | OpenStreetMap tiles | 2D map | ODbL, tile usage policy (attribution, no prefetch, no offline) | https://operations.osmfoundation.org/policies/tiles/ |
 | Leaflet 1.9.4 | 2D map library | BSD-2-Clause | https://leafletjs.com |
+| A320neo specifications | Flight model | Facts, cited in src/flight/aircraft.ts | Airbus Aircraft Characteristics A320 (2023-05), EASA TCDS A.064 and E.110 |
+| P-51D specifications | Flight model | Facts, cited in src/flight/aircraft.ts | Wright Field and NAA test reports at wwiiaircraftperformance.org, warbirdsresourcegroup.org, mustangsmustangs.com |
+| Airline codes | Flight number lookup | Facts | Wikipedia, List of airlines of Mexico (checked 2026-12-08) |
+| adsb.lol route files (VRS standing data) | Scheduled route of a followed flight | Served by adsb.lol, shown as "scheduled" | https://vrs-standing-data.adsb.lol/routes/ |
+| Sounds | Engine, wind, warnings | Synthesized in code (no recordings) | src/audio/sound.ts |
+| App icon | PWA icon | Drawn for this project (public/icon.svg) | |
+| NASA Black Marble "Earth at Night" (Cesium ion asset 3812) | City lights at night (Medium and High) | NASA imagery, generally not copyrighted in the US; acknowledge NASA as the source. Exact ion asset terms not confirmed (the ion asset page did not load); ion sends its credit text to the Cesium credit bar | https://www.nasa.gov/nasa-brand-center/images-and-media/ |
+| ICAO Annex 14 Vol I (9th ed., 2022) | Runway light spacing and colors | Facts, cited in src/globe/runway.ts | https://www.bazl.admin.ch/dam/en/sd-web/PzvzqQpFptul/an14_v1_cons.pdf |
+| NWS pressure altitude formula | QNH in air density, self-check | Facts, cited in src/flight/atmosphere.ts | https://www.weather.gov/media/epz/wxcalc/pressureAltitude.pdf |
+| FlightGear Cessna 172P 3D model (exterior and cockpit) | public/models/c172p.glb | GPL-2.0. Source files in third_party/flightgear/c172p/ | https://github.com/c172p-team/c172p, commit 66ae50bd (2026-11-24). Authors: David Megginson, Gilberto Agostinho, Wayne Bragg, Juan Vera del Campo and the c172p team (full list in third_party/flightgear/c172p/c172p-set.xml and Thanks) |
+
+## GPL model files
+The app code is MIT. The converted aircraft models are GPL-2.0, because their FlightGear sources are. They are separate files that the app loads at run time. Each model ships with its source: the original AC3D, XML and texture files in `third_party/flightgear/<aircraft>/`, plus the converter (`scripts/fg2gltf.py`) and its settings (`scripts/fg/<aircraft>.json`). Anyone may rebuild or change them under the GPL.
 
 ## ODbL 1.0 compliance (adsb.lol data)
 Written 2026-12-07 for the adsb.lol key request. Not legal advice.

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { AIRPORTS } from '../src/data/airports';
-import { runwayFrame, runwayMarkings, papiUnits } from '../src/globe/runway';
+import { runwayFrame, runwayMarkings, papiUnits, runwayLights, barGreen } from '../src/globe/runway';
 
 const mmmx = AIRPORTS.find(a => a.icao === 'MMMX')!, r = mmmx.runways[0]; // 05L/23R, 45 m wide, both thresholds displaced
 
@@ -37,5 +37,23 @@ describe('PAPI', () => {
   });
   it('sits left of the runway, 300 m past the threshold', () => {
     for (const u of units) { expect(u.c).toBeLessThan(-22.5); expect(u.s).toBeCloseTo(r.ends[0].displacedM + 300, 6); }
+  });
+});
+
+describe('runway lights', () => {
+  const f = runwayFrame(r), ls = runwayLights(r, f.lengthM), edge = ls.filter(l => l.kind === 'edge' && l.c > 0).map(l => l.s);
+  it('edge lights run the full length, 1 m outside each edge, at most 60 m apart', () => {
+    expect(edge[0]).toBe(0); expect(edge.at(-1)).toBeCloseTo(f.lengthM, 6);
+    for (let i = 1; i < edge.length; i++) expect(edge[i] - edge[i - 1]).toBeLessThanOrEqual(60);
+    for (const l of ls.filter(l => l.kind === 'edge')) expect(Math.abs(l.c)).toBeCloseTo(23.5, 6);
+  });
+  it('threshold bars sit across the displaced thresholds', () => {
+    const b0 = ls.filter(l => l.kind === 'bar0'), b1 = ls.filter(l => l.kind === 'bar1');
+    expect(b0.length).toBeGreaterThan(10); expect(b0.every(l => l.s === r.ends[0].displacedM)).toBe(true);
+    expect(b1.every(l => Math.abs(l.s - (f.lengthM - r.ends[1].displacedM)) < 1e-6)).toBe(true);
+  });
+  it('a bar is green from its approach side and red from the runway side', () => {
+    expect(barGreen('bar0', 300, -2000)).toBe(true); expect(barGreen('bar0', 300, 1500)).toBe(false);
+    expect(barGreen('bar1', 3500, 6000)).toBe(true); expect(barGreen('bar1', 3500, 1000)).toBe(false);
   });
 });
