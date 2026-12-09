@@ -383,3 +383,9 @@ Simplifications (known): no fuel burn, no wind or turbulence (Phase 3), flat gro
 
 ## Fix: black disc next to the sun
 - Cesium draws the Moon as a lit ball; at new moon it showed as a black disc beside the sun glare. `WeatherFx.setSun` hides the Moon within 25 degrees of the sun. Checked headless: hidden on 2026-12-09 (new moon), shown on 2026-12-16.
+
+## Fix: black screen on takeoff at MMGL (3D tiles)
+- Cause: while the tiles around the aircraft were still coarse, `scene.sampleHeight` read the ground at -752 m (MMGL is about 1,520 m): a coarse tile is a flat face that can cut km under the real ground. The aircraft and camera dropped under the ground (black screen) until the tiles refined. Reproduced headless at MMGL on the A320neo.
+- Fix (`src/globe/tiles.ts`, `groundHeight` in `src/globe/globe.ts`): spawn waits for all tiles to load, takes the tile height only if within 120 m of World Terrain (else the terrain height), and seeds it. Later samples that jump more than 60 m + 0.4 m per metre moved from the last good one are rejected and the last good value is kept.
+- Checked headless at MMGL: ground 1,515 m, climbs normally. MMMX unchanged.
+- Limit: a building taller than about 60 m under a low pass is ignored by physics.
