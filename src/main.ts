@@ -261,7 +261,11 @@ function start() {
     $('alSummary').textContent = s ? `Arrived: ${s.callsign}, ${s.route}\n${s.minutes} min alongside, max ${s.maxAltFt.toLocaleString('en-US')} ft\nTurbulence: ${s.worstTurb} (estimated)\nIn position ${s.inSlotPct}% of the time` : '';
     if (s && !along.logged) { along.logged = true; addLog({ date: new Date().toISOString().slice(0, 16).replace('T', ' '), aircraft: sim.cfg.short, from: s.route.split(' → ')[0] ?? '', to: s.route.split(' → ')[1] ?? '', minutes: s.minutes, maxAltFt: s.maxAltFt, result: `Flew alongside ${s.callsign}, in position ${s.inSlotPct}%, turbulence ${s.worstTurb}` }); }
   };
-  along.onChange = () => { renderAlong(); if (along.state === 'flying') menu.alongStarted(); };
+  along.pickAircraft = gs => {
+    if (sim.cfg.autopilot && gs / 0.514444 <= sim.cfg.vmoKt * 0.85) return;
+    acSel.value = 'a320'; setAircraft(); sim.say('Switched to the A320neo: the real flight is too fast for the aircraft you had', 8);
+  };
+  along.onChange = () => { alHold.checked = along.hold; renderAlong(); if (along.state === 'flying') menu.alongStarted(); };
   setInterval(() => { if (along.state === 'flying' || along.state === 'waiting') renderAlong(); }, 1000);
   const startAlong = (callsigns: string[], seatText: string, known?: import('./traffic/normalize').Aircraft) => {
     sound.unlock(); along.logged = false;

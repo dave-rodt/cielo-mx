@@ -375,3 +375,8 @@ Simplifications (known): no fuel burn, no wind or turbulence (Phase 3), flat gro
 - Checked headless at MMMX: aircraft stays on the real runway, no console errors, PAPI at ground level. Medium and Low unchanged (globe, no tiles).
 - Known limits: tiles carry baked daylight, so at night they are only darkened (no city lights on them); the runway paint we draw is hidden under the real one; ground traffic icons still use World Terrain height; lights are within about 1 to 3 m of the tile ground.
 - Not measured: cost on the PC and the iPad. Test steps: Quality High, Free Flight at MMMX, MMUN and MMTO; roll, take off, land; look for floating lights, a hard "crash" on the ground, or stutter when tiles load. Turn it off with `tiles: false` in `src/core/presets.ts`.
+
+## Fix: Fly Alongside overspeed and no manual control
+- Fly Alongside switches the player to the A320neo when the real flight's ground speed is above 85% of the current aircraft's Vmo, or the aircraft has no autopilot (`Alongside.pickAircraft`, set in `main.ts`). A C172 chasing a 450 kt airliner showed OVERSPEED and could not keep up, so the airliner flew out of sight.
+- Moving the stick now turns Formation hold off and keeps it off (it used to re-engage on the next step, so the arrows seemed dead). The Formation hold box shows the state; tick it to re-engage.
+- Checked headless with a fake leader: aircraft becomes A320neo, no overspeed, ArrowUp hands over control. Not checked: keeping up with a real flight in real time (headless runs too slowly to tell).

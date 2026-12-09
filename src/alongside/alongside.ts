@@ -66,6 +66,8 @@ export class Alongside {
   summary: Summary | null = null; logged = false;
   err = { ahead: 0, right: 0, up: 0 }; // last formation error, meters (for the readout and checks)
   onChange: () => void = () => {};
+  // Set by main: switch the player's aircraft when the real flight is too fast for it (a C172 at 450 kt shows OVERSPEED at once).
+  pickAircraft: (leaderGsMs: number) => void = () => {};
   private view: AircraftView | null = null;
   private tries: string[] = []; private retry = 0;
   private lastTrack = NaN; private lastTrackT = 0; private roll = 0;
@@ -125,6 +127,7 @@ export class Alongside {
     this.traffic.snap(ac.hex); // start beside where the flight is now, not where the drawn icon is still easing from
     const L = this.traffic.get(ac.hex)!;
     const off = SLOTS[this.slot], [la, lo] = destination(...destination(L.lat, L.lon, L.track, off[0]), (L.track + 90) % 360, off[1]);
+    this.pickAircraft(ac.gsMs ?? 0);
     this.sim.startInAir({ lat: la, lon: lo, h: L.hM + off[2], headingDeg: L.track, tasMps: Math.max(70, ac.gsMs ?? 120), gammaRad: Math.atan2(ac.vsMs ?? 0, Math.max(50, ac.gsMs ?? 100)), mslOffset });
     this.view = new AircraftView(this.viewer.scene, A320.shape, A320.gear.wheels, '#ffffff', true);
     this.stats = { t0: performance.now(), maxAltFt: 0, worst: 0, inSlot: 0, held: 0, wasAirborne: true };
@@ -177,7 +180,8 @@ export class Alongside {
     const f = formationTargets({ lat: L.lat, lon: L.lon, h: L.hM, track: L.track, gs: L.gs },
       { lat: m.lat / D, lon: m.lon / D, h: m.h, track: Math.atan2(m.vel[1], m.vel[0]) / D, gs: m.out.groundSpeed, ias: m.out.ias, heading: hdg }, SLOTS[this.slot]);
     this.err = { ahead: f.ahead, right: f.right, up: f.up };
-    if (!ap.on) ap.engage(m);
+    // The pilot moved the stick (the sim turned the autopilot off): hand over, do not grab control back. Tick the box again to re-engage.
+    if (!ap.on) { this.hold = false; this.sim.beforeStep = null; this.sim.ap.maxVs = 9; this.sim.say('Formation hold off: you have control. Tick Formation hold to re-engage.', 6); this.onChange(); return; }
     ap.hdg = f.hdgCmd * D; ap.alt = f.hCmd + m.mslOffset; ap.spd = f.iasCmd;
   };
 
