@@ -361,3 +361,9 @@ Simplifications (known): no fuel burn, no wind or turbulence (Phase 3), flat gro
 | Device | Preset | FPS | Memory | Date |
 |---|---|---|---|---|
 | (none yet) | | | | |
+
+## Phase C: look pass (High only)
+- `GRADE` post stage in `src/globe/globe.ts` (preset field `grade`): bloom on bright pixels, mild tone curve, saturation 1.08, vignette. One full-screen pass.
+- Checked headless (swiftshader): Medium and High load with no console errors; High shows the bloom and vignette.
+- Not measured: cost on the HD 530 PC and the iPad. Test steps: set Quality to High, fly at day, sunset and night, look for washed-out sky, too much glow around lights, or a frame rate drop. If too heavy, set `grade: false` in `src/core/presets.ts`.
+- Not changed: water and horizon haze (already in), night lights beyond the existing layer.

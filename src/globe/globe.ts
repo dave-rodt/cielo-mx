@@ -147,6 +147,38 @@ export function setGlareSun(sunElevDeg: number) {
   if (glare) { glare.enabled = glareOn && sunElevDeg > -1; glare.uniforms.strength = Math.min(1, Math.max(0, (sunElevDeg + 1) / 4)); }
 }
 
+// Look pass (High only): soft bloom on bright pixels (sun, runway and aircraft lights, specular glints), a gentle filmic curve with a little
+// more color, and a light vignette. One full-screen pass, 12 bloom taps in two rings. Strengths are taste values. HDR stays off (it washed
+// out the low-sun sky, see above), so the bloom reads the 8-bit image: threshold 0.78, then it only adds light.
+const GRADE = `
+uniform sampler2D colorTexture;
+in vec2 v_textureCoordinates;
+void main() {
+  vec2 uv = v_textureCoordinates;
+  vec3 c = texture(colorTexture, uv).rgb;
+  vec2 px = 1.0 / czm_viewport.zw;
+  vec3 b = vec3(0.0);
+  for (int i = 0; i < 12; i++) {
+    float a = float(i) * 0.5236;
+    float r = (i % 2 == 0) ? 6.0 : 14.0;
+    vec3 t = texture(colorTexture, uv + vec2(cos(a), sin(a)) * r * px).rgb;
+    float l = dot(t, vec3(0.299, 0.587, 0.114));
+    b += t * smoothstep(0.78, 1.0, l);
+  }
+  c += b * (0.22 / 12.0);
+  c = c * (1.0 + 0.12 * (1.0 - c)) ; // lifts mid-tones a little, leaves white at white
+  float g = dot(c, vec3(0.299, 0.587, 0.114));
+  c = mix(vec3(g), c, 1.08);
+  vec2 d = uv - 0.5;
+  c *= 1.0 - 0.28 * smoothstep(0.35, 0.8, length(d * vec2(1.0, 0.9)));
+  out_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+let grade: Cesium.PostProcessStage | null = null;
+function setGrade(scene: Cesium.Scene, on: boolean) {
+  if (on && !grade) { grade = new Cesium.PostProcessStage({ fragmentShader: GRADE }); scene.postProcessStages.add(grade); }
+  if (grade) grade.enabled = on;
+}
+
 export function applyPreset(viewer: Cesium.Viewer, name: PresetName) {
   const p = PRESETS[name];
   setCityLights(viewer, p.cityLights);
@@ -162,6 +194,7 @@ export function applyPreset(viewer: Cesium.Viewer, name: PresetName) {
   const sm = viewer.scene.shadowMap; sm.maximumDistance = 600; sm.softShadows = true; sm.darkness = 0.5; // half the light in shade keeps the cockpit gauges readable (taste)
   fpsCap = p.fpsCap;
   setGlare(viewer.scene, p.glare);
+  setGrade(viewer.scene, p.grade);
 }
 
 const airportEntities: { e: Cesium.Entity; large: boolean }[] = [];
