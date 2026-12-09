@@ -2,7 +2,7 @@ import * as Cesium from 'cesium';
 import { A320 } from '../flight/aircraft';
 import { clamp, eulerFromQ, qFromEuler } from '../flight/math';
 import { AircraftView, bodyFrame } from '../globe/aircraftView';
-import { beforeFrame, groundHeight } from '../globe/globe';
+import { beforeFrame, groundHeight, LABEL_FILL } from '../globe/globe';
 import { destination, distanceKm } from '../globe/geo';
 import { AIRPORTS } from '../data/airports';
 import { fetchCallsign, type Traffic } from '../traffic/traffic';
@@ -69,6 +69,10 @@ export class Alongside {
   // Set by main: switch the player's aircraft when the real flight is too fast for it (a C172 at 450 kt shows OVERSPEED at once).
   pickAircraft: (leaderGsMs: number) => void = () => {};
   private view: AircraftView | null = null;
+  // Marker on the real flight: a gold ring (drawn over everything, so it shows through the cockpit and in haze) and a label with the
+  // distance. The ring hides inside 150 m so it does not cover the plane you are flying beside.
+  private ring: Cesium.PointPrimitive | null = null; private tag: Cesium.Label | null = null;
+  private rings: Cesium.PointPrimitiveCollection; private tags: Cesium.LabelCollection; private mk = new Cesium.Cartesian3();
   private tries: string[] = []; private retry = 0;
   private lastTrack = NaN; private lastTrackT = 0; private roll = 0;
   private vsHist: number[] = []; private lastFetched = 0;
@@ -76,6 +80,8 @@ export class Alongside {
   private realEdr = 0; private statusAt = 0;
 
   constructor(private viewer: Cesium.Viewer, private traffic: Traffic, private sim: Sim) {
+    this.rings = viewer.scene.primitives.add(new Cesium.PointPrimitiveCollection());
+    this.tags = viewer.scene.primitives.add(new Cesium.LabelCollection({ scene: viewer.scene }));
     beforeFrame.addEventListener(() => this.frame());
   }
 
@@ -91,7 +97,7 @@ export class Alongside {
   stop() {
     clearTimeout(this.retry);
     if (this.hex) { this.traffic.hidden.delete(this.hex); if (this.traffic.anchor === this.hex) this.traffic.anchor = null; }
-    this.view?.destroy(); this.view = null;
+    this.view?.destroy(); this.view = null; this.rings.removeAll(); this.tags.removeAll(); this.ring = this.tag = null;
     if (this.sim.beforeStep === this.formationStep) this.sim.beforeStep = null;
     this.sim.camOverride = false; this.window = false; look.active = this.sim.cam === 'cockpit';
     this.sim.realTurb = null;
@@ -130,6 +136,10 @@ export class Alongside {
     this.pickAircraft(ac.gsMs ?? 0);
     this.sim.startInAir({ lat: la, lon: lo, h: L.hM + off[2], headingDeg: L.track, tasMps: Math.max(70, ac.gsMs ?? 120), gammaRad: Math.atan2(ac.vsMs ?? 0, Math.max(50, ac.gsMs ?? 100)), mslOffset });
     this.view = new AircraftView(this.viewer.scene, A320.shape, A320.gear.wheels, '#ffffff', true);
+    const gold = Cesium.Color.fromCssColorString('#ffd166'), noDepth = Number.POSITIVE_INFINITY;
+    this.ring = this.rings.add({ pixelSize: 30, color: Cesium.Color.TRANSPARENT, outlineColor: gold, outlineWidth: 3, disableDepthTestDistance: noDepth });
+    this.tag = this.tags.add({ position: Cesium.Cartesian3.ZERO, text: this.callsign, font: 'bold 13px system-ui', fillColor: LABEL_FILL, outlineColor: Cesium.Color.BLACK, outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+      pixelOffset: new Cesium.Cartesian2(0, -28), verticalOrigin: Cesium.VerticalOrigin.BOTTOM, disableDepthTestDistance: noDepth });
     this.stats = { t0: performance.now(), maxAltFt: 0, worst: 0, inSlot: 0, held: 0, wasAirborne: true };
     this.vsHist = []; this.lastFetched = 0; this.summary = null;
     this.state = 'flying'; this.status = ''; this.setHold(this.hold); this.onChange();
@@ -211,6 +221,14 @@ export class Alongside {
     this.view?.update(f.matrix, L.ac.onGround || (L.ac.altBaroM ?? 9999) < 2500 && L.vs < 0, !this.window);
     this.view?.setAlpha(age > 30 ? clamp(1 - (age - 30) / 60, 0.25, 1) : 1);
     if (this.window && this.seat) this.windowView(f);
+    // Marker follows the real flight (the same smoothed position the drawn A320 uses).
+    if (this.ring && this.tag) {
+      Cesium.Cartesian3.fromDegrees(L.lon, L.lat, L.hM, undefined, this.mk);
+      const dl = formationTargets({ lat: L.lat, lon: L.lon, h: L.hM, track: L.track, gs: L.gs }, me, [0, 0, 0]).dist, show = !this.window;
+      this.ring.position = this.mk; this.ring.show = show && dl > 150;
+      this.tag.position = this.mk; this.tag.show = show;
+      if (performance.now() - this.statusAt > 250) this.tag.text = dl >= 1000 ? `${this.callsign}  ${(dl / 1000).toFixed(1)} km` : `${this.callsign}  ${Math.round(dl)} m`;
+    }
     // Status text 4 times a second (building strings every frame makes garbage for Safari to collect).
     const now = performance.now(); if (now - this.statusAt < 250) return; this.statusAt = now;
     const pct = s.held > 0 ? Math.round(100 * s.inSlot / s.held) : 0;

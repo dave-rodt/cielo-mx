@@ -4,7 +4,7 @@ import { predict, heightOf, alphaForAge, easeAngle, DROP_AFTER_S, MAX_EXTRAPOLAT
 import { iconFor, iconUrl, sizeFor } from './icons';
 import { PRESETS, type PresetName } from '../core/presets';
 import { destination, distanceKm } from '../globe/geo';
-import { beforeFrame } from '../globe/globe';
+import { beforeFrame, LABEL_FILL } from '../globe/globe';
 
 // Live air traffic from the Worker (adsb.lol data). The Worker is used in dev too: its CORS rule allows localhost.
 const BASE: string = import.meta.env.VITE_WX_API || 'https://cielo-mx-wx.cielo-mx.workers.dev';
@@ -110,7 +110,7 @@ export class Traffic {
     const p = predict(ac, ac.ageS), h = heightOf(ac, ac.ageS, this.mslOffset, null), key = this.keyFor(ac, false);
     const bb = this.bb.add({ id: ac.hex, image: iconUrl(iconFor(ac.cls)), scale: 0.5 * sizeFor(ac.cls), position: Cesium.Cartesian3.fromDegrees(p.lon, p.lat, h),
       scaleByDistance: new Cesium.NearFarScalar(2000, 1.4, 120000, 0.6), disableDepthTestDistance: this.noDepth, show: false });
-    const lb = this.lb.add({ id: ac.hex, position: Cesium.Cartesian3.fromDegrees(p.lon, p.lat, h), text: '', font: '12px system-ui', fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 3,
+    const lb = this.lb.add({ id: ac.hex, position: Cesium.Cartesian3.fromDegrees(p.lon, p.lat, h), text: '', font: '12px system-ui', fillColor: LABEL_FILL, outlineColor: Cesium.Color.BLACK, outlineWidth: 3,
       style: Cesium.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new Cesium.Cartesian2(0, -30), verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
       distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 70000), disableDepthTestDistance: this.noDepth, show: false });
     this.tracks.set(ac.hex, { ac, fetchedAt: now, missed: 0, visible: false, lat: p.lat, lon: p.lon, hM: h, track: ac.trackDeg ?? 0, dLat: 0, dLon: 0, dH: 0, bb, lb, iconKey: key });

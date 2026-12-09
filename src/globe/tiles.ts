@@ -35,6 +35,8 @@ export async function setGoogleTiles(viewer: Cesium.Viewer, on: boolean) {
     });
     const t = await Cesium.createGooglePhotorealistic3DTileset({}, { cacheBytes: 256 * 1024 * 1024, maximumCacheOverflowBytes: 128 * 1024 * 1024, maximumScreenSpaceError: 8 });
     t.customShader = fogShader;
+    // Receive shadows only. With the default (cast and receive) the tiles shadow themselves: rings of dark dots (shadow acne) on the runway.
+    t.shadows = Cesium.ShadowMode.RECEIVE_ONLY;
     // Quota stop, network loss or a bad token while streaming: drop the tiles and show the globe again.
     t.tileFailed.addEventListener(() => fail(viewer));
     t.allTilesLoaded.addEventListener(() => { if (wanted && !failed && !tilesOn) { tilesOn = true; viewer.scene.globe.show = false; } });

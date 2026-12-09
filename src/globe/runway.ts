@@ -1,6 +1,6 @@
 import * as Cesium from 'cesium';
 import type { Airport, Runway } from '../data/airports';
-import { terrainState } from './globe';
+import { terrainState, LABEL_FILL } from './globe';
 import { tilesReady, groundAt } from './tiles';
 import { mulberry32 } from '../weather/turbulence';
 
@@ -247,11 +247,11 @@ export class RunwayView {
       r.ends.forEach((e, i) => {
         const [lat, lon] = f.toDeg(i === 0 ? [e.displacedM + PAPI_DIST_M, -(W / 2 + 28)] : [f.lengthM - e.displacedM - PAPI_DIST_M, W / 2 + 28]);
         this.labels.add({ position: Cesium.Cartesian3.fromDegrees(lon, lat, (e.elevM ?? a.elevM) + 6), text: 'PAPI 3° (generic)', font: '12px system-ui',
-          fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+          fillColor: LABEL_FILL, outlineColor: Cesium.Color.BLACK, outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
           heightReference: Cesium.HeightReference.CLAMP_TO_GROUND, verticalOrigin: Cesium.VerticalOrigin.BOTTOM, pixelOffset: new Cesium.Cartesian2(0, -8),
           distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 1500), disableDepthTestDistance: Number.POSITIVE_INFINITY });
         this.labels.add({ position: Cesium.Cartesian3.fromDegrees(e.lon, e.lat, (e.elevM ?? a.elevM) + 8), text: e.id, font: 'bold 16px system-ui',
-          fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+          fillColor: LABEL_FILL, outlineColor: Cesium.Color.BLACK, outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
           heightReference: Cesium.HeightReference.CLAMP_TO_GROUND, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 20_000),
           disableDepthTestDistance: Number.POSITIVE_INFINITY });
       });
