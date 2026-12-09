@@ -52,6 +52,8 @@ function fail(viewer: Cesium.Viewer) {
 // Ground height under a point: the tile surface (buildings and trees count as ground), else the terrain. scene.sampleHeight draws a small
 // picking pass, so it runs at most every 100 ms and is reused for points within 3 m. Everything except the tiles is hidden during the
 // call (sampleHeightSupported needs depth texture support).
+let ok: { lat: number; lon: number; h: number } | null = null;
+export const seedGround = (c: Cesium.Cartographic | null, h = 0) => { ok = c ? { lat: c.latitude, lon: c.longitude, h } : null; cache.t = -1e9; };
 let cache = { t: -1e9, lat: 0, lon: 0, h: undefined as number | undefined };
 export function groundAt(scene: Cesium.Scene, c: Cesium.Cartographic): number | undefined {
   if (!tilesOn || !tileset || !scene.sampleHeightSupported) return scene.globe.getHeight(c);
@@ -65,6 +67,12 @@ export function groundAt(scene: Cesium.Scene, c: Cesium.Cartographic): number | 
   let h: number | undefined;
   try { h = scene.sampleHeight(c); } catch { h = undefined; }
   finally { for (const p of hid) p.show = true; }
+  // A coarse tile (its children not loaded yet) is a flat face that can cut far under the real ground: MMGL read -752 m, 2,300 m below
+  // the airport, and the camera went under the ground (black screen). So a sample is rejected when it jumps from the last good one by
+  // more than 60 m plus 0.4 m per metre moved, and the last good value is used instead. The first good value comes from the terrain, see
+  // seedGround and globe.ts groundHeight.
+  if (h !== undefined && ok && Math.abs(h - ok.h) > 60 + 0.4 * Math.hypot((c.latitude - ok.lat) * 6371000, (c.longitude - ok.lon) * 6371000 * Math.cos(c.latitude))) h = undefined;
+  if (h !== undefined) ok = { lat: c.latitude, lon: c.longitude, h }; else h = ok?.h;
   cache = { t: now, lat: c.latitude, lon: c.longitude, h };
   return h;
 }

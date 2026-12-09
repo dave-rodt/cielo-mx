@@ -3,7 +3,7 @@ import { AIRPORTS, type Airport, type Runway, type RunwayEnd } from '../data/air
 import { PRESETS, type PresetName } from '../core/presets';
 import { bearingDeg, destination } from './geo';
 import { RunwayView } from './runway';
-import { setGoogleTiles, tilesReady, tilesIdle, groundAt } from './tiles';
+import { setGoogleTiles, tilesReady, tilesIdle, groundAt, seedGround } from './tiles';
 
 const NM = 1852;
 
@@ -255,16 +255,18 @@ async function waitFor(cond: () => boolean, timeoutMs: number): Promise<boolean>
 }
 
 export async function groundHeight(viewer: Cesium.Viewer, lat: number, lon: number, fallback: number): Promise<number> {
-  // With the 3D tiles on, the ground is the tile surface (it can differ from World Terrain by metres). Wait for the tiles there.
-  if (tilesReady()) {
-    const c = Cesium.Cartographic.fromDegrees(lon, lat); let h: number | undefined;
-    await waitFor(() => (h = groundAt(viewer.scene, c)) !== undefined, 15_000);
-    if (h !== undefined) return h;
-  }
-  try {
-    const [c] = await Cesium.sampleTerrainMostDetailed(viewer.scene.terrainProvider, [Cesium.Cartographic.fromDegrees(lon, lat)]);
-    return c.height ?? fallback;
-  } catch { return fallback; }
+  let t = fallback;
+  try { const [c] = await Cesium.sampleTerrainMostDetailed(viewer.scene.terrainProvider, [Cesium.Cartographic.fromDegrees(lon, lat)]); t = c.height ?? fallback; } catch { /* keep the fallback */ }
+  if (!tilesReady()) return t;
+  // With the 3D tiles on, the ground is the tile surface (it can differ from World Terrain by tens of metres). Wait until the tiles
+  // there are fully loaded, then take the tile height only if it is within 120 m of the terrain: a coarse tile can read km too low.
+  const c = Cesium.Cartographic.fromDegrees(lon, lat); let h: number | undefined;
+  seedGround(null);
+  await waitFor(tilesIdle, 15_000);
+  await waitFor(() => (h = groundAt(viewer.scene, c)) !== undefined, 5_000);
+  const good = h !== undefined && Math.abs(h - t) < 120 ? h : t;
+  seedGround(c, good);
+  return good;
 }
 
 export type SpawnKind = 'ground' | 'final';
