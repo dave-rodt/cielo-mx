@@ -137,6 +137,10 @@ export class WeatherFx {
     const sun = Cesium.Cartesian3.normalize(Cesium.Matrix3.multiplyByVector(m, sunI, new Cesium.Cartesian3()), new Cesium.Cartesian3());
     const up = Cesium.Cartesian3.normalize(Cesium.Cartesian3.fromDegrees(lonDeg, latDeg, 0), new Cesium.Cartesian3());
     this.sunElevDeg = Math.asin(Math.max(-1, Math.min(1, Cesium.Cartesian3.dot(sun, up)))) * 180 / Math.PI;
+    // Cesium draws the Moon as a lit ball. Near new moon (within 25 degrees of the sun) its lit side faces away from us, so it showed as a
+    // black disc next to the sun (seen 2026-12-09, new moon). A real thin crescent is lost in the glare, so hide it then.
+    const moon = Cesium.Cartesian3.normalize(Cesium.Matrix3.multiplyByVector(m, Cesium.Simon1994PlanetaryPositions.computeMoonPositionInEarthInertialFrame(jd), new Cesium.Cartesian3()), new Cesium.Cartesian3());
+    if (this.viewer.scene.moon) this.viewer.scene.moon.show = Math.acos(Math.min(1, Cesium.Cartesian3.dot(sun, moon))) * 180 / Math.PI > 25;
     this.tint();
   }
 

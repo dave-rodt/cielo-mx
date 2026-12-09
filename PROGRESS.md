@@ -380,3 +380,6 @@ Simplifications (known): no fuel burn, no wind or turbulence (Phase 3), flat gro
 - Fly Alongside switches the player to the A320neo when the real flight's ground speed is above 85% of the current aircraft's Vmo, or the aircraft has no autopilot (`Alongside.pickAircraft`, set in `main.ts`). A C172 chasing a 450 kt airliner showed OVERSPEED and could not keep up, so the airliner flew out of sight.
 - Moving the stick now turns Formation hold off and keeps it off (it used to re-engage on the next step, so the arrows seemed dead). The Formation hold box shows the state; tick it to re-engage.
 - Checked headless with a fake leader: aircraft becomes A320neo, no overspeed, ArrowUp hands over control. Not checked: keeping up with a real flight in real time (headless runs too slowly to tell).
+
+## Fix: black disc next to the sun
+- Cesium draws the Moon as a lit ball; at new moon it showed as a black disc beside the sun glare. `WeatherFx.setSun` hides the Moon within 25 degrees of the sun. Checked headless: hidden on 2026-12-09 (new moon), shown on 2026-12-16.
