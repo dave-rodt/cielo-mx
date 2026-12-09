@@ -69,10 +69,10 @@ function start() {
   presetSel.onchange = setPreset; setPreset();
 
   const aptSel = $<HTMLSelectElement>('airport'), rwySel = $<HTMLSelectElement>('runway');
-  const sorted = [...AIRPORTS].sort((a, b) => {
-    const ia = REQUIRED.indexOf(a.icao), ib = REQUIRED.indexOf(b.icao);
-    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.icao.localeCompare(b.icao);
-  });
+  // Mazatlán (MMMZ) is the first airport in every list and the one selected at each start (the user's choice, 2026-12-09).
+  const FIRST = 'MMMZ';
+  const rank = (icao: string) => { const i = REQUIRED.indexOf(icao); return icao === FIRST ? -1 : i < 0 ? 99 : i; };
+  const sorted = [...AIRPORTS].sort((a, b) => rank(a.icao) - rank(b.icao) || a.icao.localeCompare(b.icao));
   for (const a of sorted) aptSel.add(new Option(`${a.icao} ${a.city} (${a.elevM} m)`, a.icao));
   const cur = () => AIRPORTS.find(a => a.icao === aptSel.value)!;
   const fillRunways = () => {
@@ -81,7 +81,7 @@ function start() {
     showRunways(viewer, cur());
   };
   aptSel.onchange = () => { prefs.airport = aptSel.value; savePrefs(); fillRunways(); };
-  if (prefs.airport && AIRPORTS.some(a => a.icao === prefs.airport)) aptSel.value = prefs.airport;
+  aptSel.value = FIRST;
   fillRunways();
   if (prefs.runway && [...rwySel.options].some(o => o.value === prefs.runway)) rwySel.value = prefs.runway;
   rwySel.onchange = () => { prefs.runway = rwySel.value; savePrefs(); };
@@ -302,7 +302,7 @@ function start() {
   $('tfcAlong').onclick = () => { const h = traffic.selected; const t = h ? traffic.get(h) : null; if (!t?.ac.callsign) return; traffic.stopFollow(); alFlight.value = t.ac.callsign; startAlong([t.ac.callsign], alSeat.value, t.ac); };
   // Game screens (home, flight setup, hangar, loading, pause). Escape steps back through them, or pauses a flight.
   const menu = new Menu({
-    viewer, aircraft: AIRCRAFT, airports: sorted, featured: REQUIRED,
+    viewer, aircraft: AIRCRAFT, airports: sorted, featured: [FIRST, ...REQUIRED],
     fly: kind => go(kind), running: () => sim.running, paused: () => sim.paused, setPaused: p => { sim.paused = p; },
     restart: () => void go(lastKind), stop: () => { along.stop(); sim.stop(); }, setMenuOpen: o => { controls.menuOpen = o; }, showTab,
   });
