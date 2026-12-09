@@ -3,6 +3,7 @@ import { AIRPORTS, type Airport, type Runway, type RunwayEnd } from '../data/air
 import { PRESETS, type PresetName } from '../core/presets';
 import { bearingDeg, destination } from './geo';
 import { RunwayView } from './runway';
+import { setGoogleTiles, tilesReady, tilesIdle, groundAt } from './tiles';
 
 const NM = 1852;
 
@@ -195,6 +196,7 @@ export function applyPreset(viewer: Cesium.Viewer, name: PresetName) {
   fpsCap = p.fpsCap;
   setGlare(viewer.scene, p.glare);
   setGrade(viewer.scene, p.grade);
+  setGoogleTiles(viewer, p.tiles);
 }
 
 const airportEntities: { e: Cesium.Entity; large: boolean }[] = [];
@@ -251,6 +253,12 @@ async function waitFor(cond: () => boolean, timeoutMs: number): Promise<boolean>
 }
 
 export async function groundHeight(viewer: Cesium.Viewer, lat: number, lon: number, fallback: number): Promise<number> {
+  // With the 3D tiles on, the ground is the tile surface (it can differ from World Terrain by metres). Wait for the tiles there.
+  if (tilesReady()) {
+    const c = Cesium.Cartographic.fromDegrees(lon, lat); let h: number | undefined;
+    await waitFor(() => (h = groundAt(viewer.scene, c)) !== undefined, 15_000);
+    if (h !== undefined) return h;
+  }
   try {
     const [c] = await Cesium.sampleTerrainMostDetailed(viewer.scene.terrainProvider, [Cesium.Cartographic.fromDegrees(lon, lat)]);
     return c.height ?? fallback;
@@ -301,11 +309,11 @@ export async function spawn(viewer: Cesium.Viewer, a: Airport, r: Runway, end: R
     }
     if (terrainState === 'ready' && id === spawnId) { h = await groundHeight(viewer, tLat, tLon, datasetM); if (id === spawnId) place(h); }
     // 3. Wait for the tiles around the camera, then place once more (the camera may have been moved while loading).
-    await waitFor(() => id !== spawnId || viewer.scene.globe.tilesLoaded, 30_000);
+    await waitFor(() => id !== spawnId || (viewer.scene.globe.show ? viewer.scene.globe.tilesLoaded : tilesIdle()), 30_000);
     if (id === spawnId) {
       const g = await groundHeight(viewer, tLat, tLon, h);
       h = g; place(g);
-      status(viewer.scene.globe.tilesLoaded ? '' : 'Terrain is slow to load (network).');
+      status(viewer.scene.globe.tilesLoaded || tilesReady() ? '' : 'Terrain is slow to load (network).');
     }
   } finally { release(); }
   return { kind, lat, lon, headingDeg: hdg, groundH: h, upM: up, datasetElevM: datasetM };

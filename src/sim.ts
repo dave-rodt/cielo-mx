@@ -11,6 +11,7 @@ import { CockpitView } from './globe/cockpit';
 import { AircraftModel, gaugeValues } from './globe/aircraftModel';
 import { AircraftFx } from './globe/aircraftFx';
 import { beforeFrame, terrainState, type SpawnPose } from './globe/globe';
+import { groundAt } from './globe/tiles';
 import { AIRPORTS } from './data/airports';
 import { distanceKm } from './globe/geo';
 import type { Controls } from './ui/controls';
@@ -231,7 +232,7 @@ export class Sim {
     this.savePrev();
     c.longitude = m.lon; c.latitude = m.lat;
     // Without terrain the ground is the smooth globe, height 0 everywhere (coarse tiles would read it lower while they load).
-    const g = terrainState === 'failed' ? 0 : this.viewer.scene.globe.getHeight(c);
+    const g = terrainState === 'failed' ? 0 : groundAt(this.viewer.scene, c);
     // Terrain tiles change detail as the camera moves. Near the ground, limit how fast the ground height may change so it never
     // pops under the wheels. High above it, let it catch up fast: a coarse tile can read tens of km low (its flat face cuts under
     // the curved Earth), and at 0.2 m per step that would take an hour to correct after an in-air start.

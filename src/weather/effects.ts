@@ -1,4 +1,5 @@
 import * as Cesium from 'cesium';
+import { setTileLook } from '../globe/tiles';
 import type { Conditions } from './weather';
 import type { CloudLayer } from './awc';
 import { mulberry32 } from './turbulence';
@@ -148,6 +149,7 @@ export class WeatherFx {
     const w = Math.min(1, Math.max(0, (12 - this.sunElevDeg) / 12)), b = fogDaylight(this.sunElevDeg);
     const mix = (gray: number, blue: number, warm: number) => Math.min(1, (gray + (blue - gray) * c) * (1 + (warm - 1) * w)) * b;
     this.fogMat.uniforms.fogColor = new Cesium.Cartesian3(mix(0.80, 0.70, 1.3), mix(0.82, 0.80, 0.97), mix(0.85, 0.91, 0.68));
+    setTileLook(this.invVis, this.fogMat.uniforms.fogColor, Math.max(0.035, b)); // the 3D tiles get the same fog and daylight
     // Sunlight on clouds: white by day, warmer as the sun gets low, dark at night (taste values).
     const lb = Math.max(0.035, b), warm = [1.0, 0.8, 0.62];
     this.light = warm.map(k => (1 + (k - 1) * 0.65 * w) * lb);

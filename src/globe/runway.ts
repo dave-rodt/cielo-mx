@@ -1,6 +1,7 @@
 import * as Cesium from 'cesium';
 import type { Airport, Runway } from '../data/airports';
 import { terrainState } from './globe';
+import { tilesReady, groundAt } from './tiles';
 import { mulberry32 } from '../weather/turbulence';
 
 // Runway surface, painted markings and PAPI lights for the selected airport.
@@ -199,7 +200,7 @@ export class RunwayView {
   private points = new Cesium.PointPrimitiveCollection();
   private labels: Cesium.LabelCollection;
   // PAPI units (setting = angle above which the unit shows white) and runway lights (kind). frame = its runway's frame.
-  private lights: { pt: Cesium.PointPrimitive; lat: number; lon: number; groundH: number | null; setting?: number; kind?: LightKind; s: number; frame: ReturnType<typeof runwayFrame> }[] = [];
+  private lights: { pt: Cesium.PointPrimitive; lat: number; lon: number; groundH: number | null; terrH: number | null; setting?: number; kind?: LightKind; s: number; frame: ReturnType<typeof runwayFrame> }[] = [];
   private lightsOn = false;
   private removeListener: () => void;
   private sampling = false; private retryAt = 0;
@@ -233,13 +234,13 @@ export class RunwayView {
       }
       for (const u of papiUnits(r, f.lengthM)) {
         const [lat, lon] = f.toDeg([u.s, u.c]);
-        this.lights.push({ lat, lon, groundH: null, setting: u.setting, s: u.s, frame: f,
+        this.lights.push({ lat, lon, groundH: null, terrH: null, setting: u.setting, s: u.s, frame: f,
           pt: this.points.add({ show: false, pixelSize: 5, color: Cesium.Color.RED, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 20_000),
             scaleByDistance: new Cesium.NearFarScalar(300, 1.8, 8000, 1) }) });
       }
       for (const l of runwayLights(r, f.lengthM)) {
         const [lat, lon] = f.toDeg([l.s, l.c]);
-        this.lights.push({ lat, lon, groundH: null, kind: l.kind, s: l.s, frame: f,
+        this.lights.push({ lat, lon, groundH: null, terrH: null, kind: l.kind, s: l.s, frame: f,
           pt: this.points.add({ show: false, pixelSize: l.kind === 'edge' ? 3 : 4, color: EDGE, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 15_000),
             scaleByDistance: new Cesium.NearFarScalar(200, 2, 8000, 0.8) }) });
       }
@@ -291,10 +292,11 @@ export class RunwayView {
   // Each PAPI unit is white when the eye (the camera) is above its setting, red below. Threshold bars are green or red by the
   // side the eye is on. Needs the real ground height under each light, sampled once World Terrain is ready
   // (without terrain the ground is the globe surface, height 0).
+  private tileOff = 0; private offAt = 0;
   private updatePapi() {
     const scene = this.viewer.scene;
     if (this.lights[0]?.groundH === null) {
-      const place = (i: number, h: number) => { const l = this.lights[i]; l.groundH = h; l.pt.position = Cesium.Cartesian3.fromDegrees(l.lon, l.lat, h + 1); };
+      const place = (i: number, h: number) => { const l = this.lights[i]; l.groundH = l.terrH = h; l.pt.position = Cesium.Cartesian3.fromDegrees(l.lon, l.lat, h + 1); };
       if (terrainState === 'failed') this.lights.forEach((_, i) => place(i, 0));
       else if (!this.sampling && terrainState === 'ready' && performance.now() > this.retryAt) {
         this.sampling = true;
@@ -303,6 +305,19 @@ export class RunwayView {
           .catch(() => { this.sampling = false; this.retryAt = performance.now() + 5000; }); // network trouble: try again in 5 s
       }
       return;
+    }
+    // With the 3D tiles on, the real ground can differ from World Terrain by tens of metres (MMMX: 25 to 34 m). Tiles far from the camera are
+    // coarse and read wrong, so once a second measure the difference at the light nearest the camera (fine tiles there) and move every
+    // light by it. ponytail: one offset for the whole runway (airfields are nearly flat); per-light sampling would cost a picking pass each.
+    if (tilesReady() && performance.now() > this.offAt) {
+      this.offAt = performance.now() + 1000;
+      const cam0 = this.viewer.camera.positionWC; let near = this.lights[0], nd = Infinity;
+      for (const l of this.lights) { const d = Cesium.Cartesian3.distanceSquared(l.pt.position, cam0); if (d < nd) { nd = d; near = l; } }
+      const h = near.terrH === null ? undefined : groundAt(scene, Cesium.Cartographic.fromDegrees(near.lon, near.lat));
+      if (h !== undefined && Math.abs(h - near.terrH! - this.tileOff) > 0.5) {
+        this.tileOff = h - near.terrH!;
+        for (const l of this.lights) if (l.terrH !== null) { l.groundH = l.terrH + this.tileOff; l.pt.position = Cesium.Cartesian3.fromDegrees(l.lon, l.lat, l.groundH + 1); }
+      }
     }
     const cam = this.viewer.camera.positionWC, eye = Cesium.Cartographic.fromCartesian(cam, undefined, this.carto);
     const D = 180 / Math.PI, eyeLat = eye.latitude * D, eyeLon = eye.longitude * D;

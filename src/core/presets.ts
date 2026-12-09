@@ -16,11 +16,12 @@ export interface Preset {
   cityLights: boolean;        // NASA night lights imagery layer on the dark side of the Earth
   shadows: boolean;           // sun shadows (the aircraft on the ground, the cockpit inside): one extra render pass
   glare: boolean;             // sun glare when the sun is in view: one full-screen pass
+  tiles: boolean;             // Google Photorealistic 3D Tiles (ion free plan, about 1,000 loads a month): real buildings and ground
   grade: boolean;             // bloom, tone curve and vignette: one full-screen pass
 }
 export const PRESETS: Record<PresetName, Preset> = {
-  low:    { label: 'Low',    tileCacheSize: 60,  maxScreenSpaceError: 6,   resolutionScale: 0.7, msaa: 1, fpsCap: 30, cloudRadiusM: 7000, cloudMax: 30, trafficMax: 30, water: false, cityLights: false, shadows: false, glare: false, grade: false },
-  medium: { label: 'Medium', tileCacheSize: 150, maxScreenSpaceError: 3,   resolutionScale: 1,   msaa: 2, fpsCap: 30, cloudRadiusM: 12000, cloudMax: 80, trafficMax: 60, water: true, cityLights: true, shadows: false, glare: false, grade: false },
-  high:   { label: 'High',   tileCacheSize: 400, maxScreenSpaceError: 1.5, resolutionScale: 1,   msaa: 4, fpsCap: 0,   cloudRadiusM: 18000, cloudMax: 150, trafficMax: 100, water: true, cityLights: true, shadows: true, glare: true, grade: true },
+  low:    { label: 'Low',    tileCacheSize: 60,  maxScreenSpaceError: 6,   resolutionScale: 0.7, msaa: 1, fpsCap: 30, cloudRadiusM: 7000, cloudMax: 30, trafficMax: 30, water: false, cityLights: false, shadows: false, glare: false, grade: false, tiles: false },
+  medium: { label: 'Medium', tileCacheSize: 150, maxScreenSpaceError: 3,   resolutionScale: 1,   msaa: 2, fpsCap: 30, cloudRadiusM: 12000, cloudMax: 80, trafficMax: 60, water: true, cityLights: true, shadows: false, glare: false, grade: false, tiles: false },
+  high:   { label: 'High',   tileCacheSize: 400, maxScreenSpaceError: 1.5, resolutionScale: 1,   msaa: 4, fpsCap: 0,   cloudRadiusM: 18000, cloudMax: 150, trafficMax: 100, water: true, cityLights: true, shadows: true, glare: true, grade: true, tiles: true },
 };
 export const DEFAULT_PRESET: PresetName = 'medium';

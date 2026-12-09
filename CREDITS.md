@@ -35,3 +35,9 @@ Written 2026-12-07 for the adsb.lol key request. Not legal advice.
 - **Derived data stays open.** The Worker answer is a reformatted extract of adsb.lol data (units changed, fields renamed). It carries the ODbL notice, so anyone who receives it can use it under the same license.
 - **Share-alike for anything we publish as a database:** none today. The repository holds code and a 10-aircraft test sample (`tests/fixtures/adsblol.json`, with a notice in `tests/fixtures/README.md`).
 - **Use:** personal, non-commercial, no ads, no resale. Rate limits are respected (20 s polling, shared 20 s cache, back-off on errors, a free key to raise the daily limit).
+
+## Google Photorealistic 3D Tiles (High preset)
+- **Source:** Google Photorealistic 3D Tiles, streamed through Cesium ion (`Cesium.createGooglePhotorealistic3DTileset`).
+- **Terms:** free Cesium ion Community plan, personal and non-commercial use, about 1,000 root-tile loads a month (Cesium pricing page, checked 2026-12). Commercial use needs a paid ion plan.
+- **Attribution:** Cesium's credit display shows "Google Maps" and a data attribution link whenever the tiles are on. Do not hide it.
+- **Limit:** the ion token is public in the page, so every visitor counts against the quota. When the quota stops, the app drops the tiles and shows the normal globe.

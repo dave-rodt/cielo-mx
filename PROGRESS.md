@@ -367,3 +367,11 @@ Simplifications (known): no fuel burn, no wind or turbulence (Phase 3), flat gro
 - Checked headless (swiftshader): Medium and High load with no console errors; High shows the bloom and vignette.
 - Not measured: cost on the HD 530 PC and the iPad. Test steps: set Quality to High, fly at day, sunset and night, look for washed-out sky, too much glow around lights, or a frame rate drop. If too heavy, set `grade: false` in `src/core/presets.ts`.
 - Not changed: water and horizon haze (already in), night lights beyond the existing layer.
+
+## Phase D: Google Photorealistic 3D Tiles (High only)
+- `src/globe/tiles.ts`: loads the tileset on High, hides the globe while the tiles are on (they z-fight), brings the globe back on any tile error. Fog and daylight reach the tiles through a custom shader (`setTileLook`, called from `effects.ts tint`).
+- Physics ground is the tile surface (buildings and trees count as ground): `groundAt()` uses `scene.sampleHeight` (hides every other primitive for the call, at most every 100 ms). Used by `sim.ts` step and by `groundHeight()` at spawn, which waits for `tilesLoaded` (before this wait the aircraft fell 9 m and crashed).
+- Tile height differs from World Terrain by 25 to 35 m at MMMX. Runway lights and PAPI are shifted by the difference measured once a second at the light nearest the camera (`runway.ts`).
+- Checked headless at MMMX: aircraft stays on the real runway, no console errors, PAPI at ground level. Medium and Low unchanged (globe, no tiles).
+- Known limits: tiles carry baked daylight, so at night they are only darkened (no city lights on them); the runway paint we draw is hidden under the real one; ground traffic icons still use World Terrain height; lights are within about 1 to 3 m of the tile ground.
+- Not measured: cost on the PC and the iPad. Test steps: Quality High, Free Flight at MMMX, MMUN and MMTO; roll, take off, land; look for floating lights, a hard "crash" on the ground, or stutter when tiles load. Turn it off with `tiles: false` in `src/core/presets.ts`.
