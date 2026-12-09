@@ -389,3 +389,8 @@ Simplifications (known): no fuel burn, no wind or turbulence (Phase 3), flat gro
 - Fix (`src/globe/tiles.ts`, `groundHeight` in `src/globe/globe.ts`): spawn waits for all tiles to load, takes the tile height only if within 120 m of World Terrain (else the terrain height), and seeds it. Later samples that jump more than 60 m + 0.4 m per metre moved from the last good one are rejected and the last good value is kept.
 - Checked headless at MMGL: ground 1,515 m, climbs normally. MMMX unchanged.
 - Limit: a building taller than about 60 m under a low pass is ignored by physics.
+
+## iPad controls: bigger, cockpit panel look
+- Touch UI (`src/ui/touch.ts`, styles in `index.html`): throttle 96x300, stick 250 px, buttons in panel groups (Flight, Systems, Sim) with the key in small type and a lamp that lights for gear down, autopilot on, sound on and brake held. Tilt buttons fold behind one Tilt button (untested feature).
+- Mazatlán (MMMZ) is the first airport and the default at every start (`src/main.ts`).
+- Checked headless with an iPad-sized touch viewport (1180x820). Not checked on a real iPad: test sizes and reach with both thumbs, and the portrait layout (the groups stack in one column below about 900 px).

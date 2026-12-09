@@ -92,7 +92,7 @@ function start() {
   const controls = new Controls();
   const weather = new Weather();
   const sim = new Sim(viewer, controls, new Hud(), weather);
-  mountTouchUI($('touch'), controls, () => sim.running && sim.ap.on);
+  mountTouchUI($('touch'), controls, () => sim.running && sim.ap.on, () => ({ gear: sim.running && sim.model.gearDown, ap: sim.running && sim.ap.on, sound: !sound.isMuted }));
   look.attach(viewer.canvas);
 
   // Aircraft, color, assists, sound.

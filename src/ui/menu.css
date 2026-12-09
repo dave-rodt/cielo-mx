@@ -135,7 +135,6 @@ body.sheetOpen #sheetDim { display: block; }
 #panel button { background: var(--accent); color: #04111e; font-weight: 600; }
 #panel button.alt, #panel #tabs button, #panel #bindings button { background: #263347; color: var(--text); font-weight: 400; }
 #panel #tabs button.on { background: var(--accent); color: #04111e; font-weight: 600; }
-#btns button { background: rgba(9,15,26,.72); border: 1px solid var(--line); font-family: var(--ui-font); }
-#btns button:active { background: var(--accent); color: #04111e; }
+#btns button { font-family: var(--ui-font); }
 #tfc { background: rgba(9,15,26,.88); border: 1px solid var(--line); }
 #tfc button { background: var(--accent); color: #04111e; } #tfc button.alt { background: #263347; color: var(--text); }

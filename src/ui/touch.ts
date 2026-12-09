@@ -1,8 +1,9 @@
 import type { Controls, Action } from './controls';
 
 // On-screen controls: throttle slider, virtual stick, and action buttons. Works with finger or mouse.
+// Buttons sit in cockpit-style panel groups; a lamp on top of a button lights while its system is on (lamps(): gear down, autopilot, sound).
 // apOn: whether the autopilot is engaged; its heading, altitude and speed buttons show only then (no keyboard on the iPad).
-export function mountTouchUI(root: HTMLElement, controls: Controls, apOn: () => boolean) {
+export function mountTouchUI(root: HTMLElement, controls: Controls, apOn: () => boolean, lamps: () => Record<string, boolean> = () => ({})) {
   const coarse = matchMedia('(pointer: coarse)').matches;
   root.innerHTML = `
     <div id="thr" class="${coarse ? '' : 'off'}"><div id="thrFill"></div><span>THR</span></div>
@@ -31,27 +32,41 @@ export function mountTouchUI(root: HTMLElement, controls: Controls, apOn: () => 
   const release = () => { controls.setStick(0, 0); knob.style.transform = ''; };
   stick.onpointerup = release; stick.onpointercancel = release;
 
-  // Buttons.
+  // Buttons, in panel groups. Each has a name, the key in small type, and a lamp (data-lamp) that lights while it is on.
   const btns = $('btns');
-  const add = (label: string, fn: () => void, box = btns) => { const b = document.createElement('button'); b.textContent = label; b.onclick = () => { fn(); b.blur(); }; box.appendChild(b); return b; };
-  const act = (label: string, a: Action, box = btns) => add(label, () => controls.actions[a]?.(), box);
+  const group = (name: string) => { const g = document.createElement('div'); g.className = 'grp'; g.dataset.name = name; btns.appendChild(g); return g; };
+  const add = (label: string, key: string, fn: () => void, box: HTMLElement, lamp = '') => {
+    const b = document.createElement('button'); b.innerHTML = `${label}${key ? `<small>${key}</small>` : ''}`; if (lamp) b.dataset.lamp = lamp;
+    b.onclick = () => { fn(); b.blur(); }; box.appendChild(b); return b;
+  };
+  const act = (label: string, key: string, a: Action, box: HTMLElement, lamp = '') => add(label, key, () => controls.actions[a]?.(), box, lamp);
   const ap = $('apBtns');
   ([['HDG −5°', 'hdgLeft'], ['HDG +5°', 'hdgRight'], ['ALT −500', 'altDown'], ['ALT +500', 'altUp'], ['SPD −5', 'spdDown'], ['SPD +5', 'spdUp']] as const)
-    .forEach(([l, a]) => act(l, a, ap));
-  setInterval(() => { const on = apOn(); if (ap.hidden === on) ap.hidden = !on; }, 250);
-  act('Gear (G)', 'gear'); act('Flaps - (V)', 'flapsUp'); act('Flaps + (F)', 'flapsDown');
-  const brake = add('Brake (B)', () => {});
-  brake.onclick = null; brake.onpointerdown = () => controls.setBrake(true);
-  brake.onpointerup = brake.onpointerleave = brake.onpointercancel = () => controls.setBrake(false);
-  act('Camera (C)', 'camera'); act('AP (Z)', 'ap'); act('Sound (M)', 'mute'); act('Pause (P)', 'pause'); act('Restart (R)', 'restart'); act('Trim (T)', 'trim'); act('Free cam', 'exit');
-  const msg = $('tiltMsg');
-  const tilt = add('Tilt: off', async () => {
-    if (controls.tiltOn) { controls.disableTilt(); tilt.textContent = 'Tilt: off'; msg.textContent = ''; return; }
+    .forEach(([l, a]) => act(l, '', a, ap));
+  setInterval(() => {
+    const on = apOn(); if (ap.hidden === on) ap.hidden = !on;
+    const st = lamps(); btns.querySelectorAll<HTMLElement>('button[data-lamp]').forEach(b => b.classList.toggle('lit', !!st[b.dataset.lamp!]));
+  }, 250);
+  const fl = group('flight');
+  act('Gear', 'G', 'gear', fl, 'gear'); act('Flaps −', 'V', 'flapsUp', fl); act('Flaps +', 'F', 'flapsDown', fl);
+  const brake = add('Brake', 'B', () => {}, fl);
+  brake.onclick = null; brake.onpointerdown = () => { controls.setBrake(true); brake.classList.add('lit'); };
+  brake.onpointerup = brake.onpointerleave = brake.onpointercancel = () => { controls.setBrake(false); brake.classList.remove('lit'); };
+  const sy = group('systems');
+  act('AP', 'Z', 'ap', sy, 'ap'); act('Camera', 'C', 'camera', sy); act('Trim', 'T', 'trim', sy); act('Sound', 'M', 'mute', sy, 'sound');
+  const sm = group('sim');
+  act('Pause', 'P', 'pause', sm); act('Restart', 'R', 'restart', sm); act('Free cam', 'Esc', 'exit', sm);
+  // Tilt-to-steer is untested, so its buttons fold behind one button.
+  const tg = group('tilt'), msg = $('tiltMsg'); let tiltOpen = false;
+  const more = add('Tilt', '', () => { tiltOpen = !tiltOpen; tg.classList.toggle('open', tiltOpen); }, sm);
+  more.classList.add('minor');
+  const tilt = add('Tilt: off', '', async () => {
+    if (controls.tiltOn) { controls.disableTilt(); tilt.innerHTML = 'Tilt: off'; tilt.classList.remove('lit'); msg.textContent = ''; return; }
     const ok = await controls.enableTilt();
-    tilt.textContent = ok ? 'Tilt: on' : 'Tilt: off';
+    tilt.innerHTML = ok ? 'Tilt: on' : 'Tilt: off'; tilt.classList.toggle('lit', ok);
     msg.textContent = ok ? 'Tilt is UNTESTED. Hold the iPad like a steering wheel. Use Recenter and the Flip buttons if it feels backwards.' : 'Tilt permission denied or not supported on this device.';
-  });
-  add('Recenter', () => controls.recenter());
-  add('Flip L/R', () => controls.flipTilt('roll'));
-  add('Flip F/B', () => controls.flipTilt('pitch'));
+  }, tg);
+  add('Recenter', '', () => controls.recenter(), tg);
+  add('Flip L/R', '', () => controls.flipTilt('roll'), tg);
+  add('Flip F/B', '', () => controls.flipTilt('pitch'), tg);
 }
