@@ -1,19 +1,21 @@
 import { AIRPORTS } from '../data/airports';
 import { distanceKm } from '../globe/geo';
 import { isa, STD_HPA } from '../flight/atmosphere';
-import { fetchMetars, fetchMetarsBox, fetchPireps, fetchTaf, WX_BASE, type CloudLayer, type Metar, type Pirep } from './awc';
+import { fetchMetars, fetchMetarsBox, fetchPireps, fetchTaf, parsePrecip, WX_BASE, type CloudLayer, type Metar, type Pirep, type Precip } from './awc';
 import { fetchOm, type OmData } from './openmeteo';
 import { buildProfile, windAt, type WindProfile } from './wind';
 import type { V3 } from '../flight/math';
 
 export type WxMode = 'live' | 'frozen' | 'manual';
-export interface Manual { windDir: number; windKt: number; gustKt: number; visKm: number; cover: 'NONE' | 'FEW' | 'SCT' | 'BKN' | 'OVC'; cloudBaseFt: number; turb: 0 | 1 | 2 | 3 | -1 } // turb -1 = computed
-export const DEFAULT_MANUAL: Manual = { windDir: 270, windKt: 10, gustKt: 0, visKm: 16, cover: 'NONE', cloudBaseFt: 4000, turb: -1 };
+// precip: a METAR present-weather group ('-RA', 'SN'...) or '' for none.
+export interface Manual { windDir: number; windKt: number; gustKt: number; visKm: number; cover: 'NONE' | 'FEW' | 'SCT' | 'BKN' | 'OVC'; cloudBaseFt: number; turb: 0 | 1 | 2 | 3 | -1; precip: string } // turb -1 = computed
+export const DEFAULT_MANUAL: Manual = { windDir: 270, windKt: 10, gustKt: 0, visKm: 16, cover: 'NONE', cloudBaseFt: 4000, turb: -1, precip: '' };
 
 // What the rest of the app reads. All numbers in SI.
 export interface Conditions {
   profile: WindProfile; gustMs: number; visM: number; clouds: CloudLayer[]; groundElevM: number;
   dT: number; qnhHpa: number; capeJkg: number; cloudPct: number; cb: boolean; surfaceWindMs: number; turbOverride: number | null; label: string; estimated: string[];
+  precip: Precip | null;
 }
 
 const REFRESH_MS = 10 * 60_000, MOVE_KM = 40, MAX_STATION_KM = 150, RETRY_MS = 30_000, KT = 0.514444;
@@ -85,7 +87,7 @@ export class Weather {
       const m = this.manual, sp = m.windKt * KT;
       const profile = buildProfile({ elevM: -500, speedMs: sp, dirDeg: m.windDir });
       const clouds: CloudLayer[] = m.cover === 'NONE' ? [] : [{ cover: m.cover, baseM: m.cloudBaseFt * 0.3048 }];
-      return { profile, gustMs: Math.max(sp, m.gustKt * KT), visM: m.visKm * 1000, clouds, groundElevM: this.manualElevM, dT: 0, qnhHpa: STD_HPA, capeJkg: 0, cloudPct: m.cover === 'NONE' ? 0 : COVER_PCT[m.cover], cb: false, surfaceWindMs: sp, turbOverride: m.turb < 0 ? null : m.turb, label: 'MANUAL', estimated: [] };
+      return { profile, gustMs: Math.max(sp, m.gustKt * KT), visM: m.visKm * 1000, clouds, groundElevM: this.manualElevM, dT: 0, qnhHpa: STD_HPA, capeJkg: 0, cloudPct: m.cover === 'NONE' ? 0 : COVER_PCT[m.cover], cb: false, surfaceWindMs: sp, turbOverride: m.turb < 0 ? null : m.turb, label: 'MANUAL', estimated: [], precip: parsePrecip(m.precip) };
     }
     const mt = this.metar, om = this.om;
     const elev = mt?.elevM ?? om?.elevM ?? 0;
@@ -104,7 +106,7 @@ export class Weather {
       gustMs: Math.max(speed, mt ? (mt.gustMs ?? speed) : (om?.gust10Ms ?? speed)), visM: mt ? (mt.visCapped ? 40000 : mt.visM) : 40000, clouds: mt?.clouds ?? [], groundElevM: elev,
       dT, qnhHpa, capeJkg: om?.capeJkg ?? 0, turbOverride: null, surfaceWindMs: speed,
       cloudPct: mt ? Math.max(0, ...mt.clouds.map(c => COVER_PCT[c.cover])) : Math.max(om?.cloudLow ?? 0, om?.cloudMid ?? 0),
-      cb: !!mt && /(FEW|SCT|BKN|OVC)\d{3}(CB|TCU)/.test(mt.raw), label: this.mode.toUpperCase(), estimated: est,
+      cb: !!mt && /(FEW|SCT|BKN|OVC)\d{3}(CB|TCU)/.test(mt.raw), label: this.mode.toUpperCase(), estimated: est, precip: mt ? parsePrecip(mt.raw) : null,
     };
   }
 

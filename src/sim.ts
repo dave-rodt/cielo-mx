@@ -54,6 +54,8 @@ export class Sim {
   trip = { airborneS: 0, maxAltFt: 0, from: '', distKm: 0 };
   private view: AircraftView | AircraftModel | null = null; private fx: AircraftFx | null = null;
   sunElevDeg = 45; // set by main from the weather effects (lights glow more at night)
+  bodyMatrix = new Cesium.Matrix4(); // aircraft body frame to world, as last drawn
+  get inCockpit() { return this.running && !this.camOverride && this.cam === 'cockpit'; }
   private cockpit: CockpitView | null = null; // built on first use of the cockpit camera, per aircraft
   private last = performance.now(); private acc = 0; private groundH = NaN;
   private pos = new Cesium.Cartesian3(); private carto = new Cesium.Cartographic();
@@ -322,7 +324,7 @@ export class Sim {
     const m = this.model, p = this.prev, a = this.paused ? 1 : clamp(this.acc / STEP, 0, 1);
     const lat = p.lat + (m.lat - p.lat) * a, lon = p.lon + (m.lon - p.lon) * a, h = p.h + (m.h - p.h) * a, q = qNlerp(p.q, m.q, a);
     let f = bodyFrame(lat, lon, h, q);
-    Cesium.Cartesian3.clone(f.pos, this.pos);
+    Cesium.Cartesian3.clone(f.pos, this.pos); Cesium.Matrix4.clone(f.matrix, this.bodyMatrix);
     // From the cockpit the WWII fighters keep their nose and wings in view; the jets' cabin hides the airframe.
     const inCockpit = !this.camOverride && this.cam === 'cockpit';
     if (this.viewKey !== `t${inCockpit}`) { this.viewKey = `t${inCockpit}`; this.onView(true, inCockpit); }

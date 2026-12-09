@@ -1,6 +1,6 @@
 # Progress
 
-## Current phase: polish. Phase A (game screens, bcfaa39), Phase B (graphics, 012ef9b) and Phase C (A320neo 3D model, c4cd2af) Phase D (clouds, 564d1e3) and Phase E (aircraft lights, tyre smoke, d021393) Phase F (runway look, 3cc0045) and Phase G (sun glare) built 2026-12-08. Next: rain and snow; then Cesium OSM Buildings (needs the user's token in `.env` for testing). P-51D, C172 extras and the city lights fix deployed (commit a5b228b).
+## Current phase: polish. Phase A (game screens, bcfaa39), Phase B (graphics, 012ef9b) and Phase C (A320neo 3D model, c4cd2af) Phase D (clouds, 564d1e3) and Phase E (aircraft lights, tyre smoke, d021393) Phase F (runway look, 3cc0045), Phase G (sun glare, 8d1967b) and Phase H (rain and snow) built 2026-12-08. Next: then Cesium OSM Buildings (needs the user's token in `.env` for testing). P-51D, C172 extras and the city lights fix deployed (commit a5b228b).
 
 User decisions 2026-12-08: MSFS-like look (dark glass menus); commit and push at the end of each phase once the checks pass. Visual plan approved the same day: A320 from FlightGear (or a model rebuilt from its files), better clouds, aircraft lights, natural runways, lighting finish, rain and snow; OSM Buildings once the token is in `.env`.
 
@@ -30,6 +30,20 @@ User decisions 2026-12-08: MSFS-like look (dark glass menus); commit and push at
 - The hangar card is now a render of this model (the drawing and its script are removed).
 - Fly Alongside still draws the followed flight as the simple placeholder: its real type is often not an A320.
 
+### Phase H: rain and snow (2026-12-08, built)
+- Live weather: precipitation comes from the METAR's present-weather groups (intensity -, none, +; drizzle, rain, snow and the other codes), the first group in the report. "VC" (nearby), "RE" (recent) and remarks are ignored. Tested in tests/weather.test.ts.
+- Manual weather has a Precipitation choice (drizzle, light/moderate/heavy rain and snow), and the setup screen has a made-up "Rain" sky (overcast 1,500 ft, 5 km, rain).
+- The effect is one screen pass on every preset: drops in three layers, falling at about 7 m/s (rain) or 1.5 m/s (snow, both ESTIMATED), carried by the wind, minus the aircraft's motion. At speed they stream out from the point you fly toward. Rain streaks are darker than a bright sky, lighter than dark ground. Only below the lowest cloud base.
+- In the cockpit, drops show only through the window: between the glareshield and the roof, angles per aircraft ESTIMATED from the cockpit views (A320 -12 to 18 degrees, C172 -8 to 16, P-51D -8 up).
+- Not done: drops on the windscreen (needs a mask of the glass), rain sound.
+
+### Test steps for Phase H (Mac and iPad)
+1. Free Flight, weather "Rain", on the runway, chase view: slanted streaks drifting with the wind.
+2. Take off: as speed builds the streaks stream from ahead. Climb above 1,500 ft into the cloud: the rain stops.
+3. Cockpit view: rain through the windshield, none over the instrument panel. Look around (drag or arrow keys): still only in the windows.
+4. Pause menu > Weather > Manual > Precipitation "Snow": slow drifting flakes.
+5. Live weather at an airport reporting rain (check its METAR in the weather panel): rain shows.
+
 ### Phase G: lighting finish (2026-12-08, built)
 - Sun glare on High: a glow around the sun and three faint lens ghosts when the sun is in view. It turns off when the pixels at the sun are dimmer than the sun disc (terrain, the aircraft or a cloud in front), and fades in as the sun clears the horizon. Cesium's own lens flare works only from space (Cesium issue #5932), so this is a small stage of ours. One full-screen pass, High only.
 - Tried and left off: Cesium's HDR mode (washed the low-sun sky white and hid the sun disc; no visible gain at noon) and its bloom (no visible gain on the lights, which already draw their own glow).
@@ -37,7 +51,7 @@ User decisions 2026-12-08: MSFS-like look (dark glass menus); commit and push at
 ### Test steps for Phase G (Mac, High)
 1. Golden hour, fly toward the sun: a soft glow around it and faint colored circles across the screen. Turn away: gone.
 2. Put the sun behind a cloud or a hill: the glare goes away.
-3. Medium or Low (and the iPad default): no glare.
+3. Medium or Low (Medium is the default): no glare.
 
 ### Phase F: runway look (2026-12-08, built)
 - Each runway is one textured quad drawn on a canvas: asphalt, or concrete with slab joints (OurAirports surface "CON"), tone blotches and grain, rubber streaks from 100 to 900 m past each threshold, slightly worn paint. The surface is 10% see-through, so the satellite photo of the real runway shows faintly. All looks are taste values; markings are the same generic ICAO-style set as before.

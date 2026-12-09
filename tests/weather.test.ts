@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import metarJson from './fixtures/metar.json';
 import omJson from './fixtures/openmeteo.json';
-import { parseMetar, parseMetars, parsePireps } from '../src/weather/awc';
+import { parseMetar, parseMetars, parsePireps, parsePrecip } from '../src/weather/awc';
 import { Weather } from '../src/weather/weather';
 import { parseOm, omUrl } from '../src/weather/openmeteo';
 import { Gusts, mulberry32 } from '../src/weather/turbulence';
@@ -112,5 +112,19 @@ describe('sea-level pressure (QNH)', () => {
     w.metar = { ...base, altimHpa: 1021 }; expect(w.conditions.qnhHpa).toBe(1021);
     w.metar = { ...base, altimHpa: 30.1 }; w.om = { ...om, pressureMslHpa: 1008 }; expect(w.conditions.qnhHpa).toBe(1008); // inches, not hPa
     w.metar = undefined; w.om = undefined; expect(w.conditions.qnhHpa).toBe(1013.25);
+  });
+});
+
+describe('METAR precipitation', () => {
+  it('reads intensity, kind and the first precipitation group only', () => {
+    expect(parsePrecip('METAR MMMX 081846Z 02010KT 6SM -RA BKN020 OVC080 17/12 A3030')).toEqual({ kind: 'rain', intensity: 0.35 });
+    expect(parsePrecip('METAR MMTO 081846Z 18012G22KT 2SM +TSRA BR OVC010CB 10/09 A3025')).toEqual({ kind: 'rain', intensity: 1 });
+    expect(parsePrecip('SPECI KDEN 081846Z 36015KT 1/2SM SHSNRA FG VV005 M01/M02 A2990')).toEqual({ kind: 'snow', intensity: 0.65 });
+    expect(parsePrecip('METAR EGLL 081846Z 24008KT 9999 -DZ OVC006 08/07 Q1012')).toEqual({ kind: 'drizzle', intensity: 0.35 });
+  });
+  it('ignores the vicinity, recent weather and remarks', () => {
+    expect(parsePrecip('METAR MMUN 081846Z 09012KT 10SM VCSH SCT020 29/24 A2992 RMK RAB15E30')).toBeNull();
+    expect(parsePrecip('METAR MMGL 081846Z 27008KT 7SM SCT030 RERA 22/15 A3010')).toBeNull();
+    expect(parsePrecip('METAR MMMY 081846Z 00000KT 10SM TS SCT030CB 30/20 A2990')).toBeNull();
   });
 });

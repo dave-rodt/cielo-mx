@@ -133,6 +133,8 @@
         <div class="row"><input id="mDir" type="number" min="0" max="360" value="270"><input id="mKt" type="number" min="0" max="80" value="10"><input id="mGust" type="number" min="0" max="100" value="0"></div>
         <label>Visibility (km) / clouds / base (ft above ground)</label>
         <div class="row"><input id="mVis" type="number" min="0.3" max="60" step="0.5" value="16"><select id="mCover"><option>NONE</option><option>FEW</option><option>SCT</option><option>BKN</option><option>OVC</option></select><input id="mBase" type="number" min="300" max="30000" step="100" value="4000"></div>
+        <label>Precipitation</label>
+        <select id="mPrecip"><option value="">None</option><option value="-DZ">Drizzle</option><option value="-RA">Light rain</option><option value="RA">Rain</option><option value="+RA">Heavy rain</option><option value="-SN">Light snow</option><option value="SN">Snow</option><option value="+SN">Heavy snow</option></select>
         <label>Turbulence</label>
         <select id="mTurb"><option value="-1">Estimated from weather</option><option value="0">None</option><option value="1">Light</option><option value="2">Moderate</option><option value="3">Severe</option></select>
       </div>

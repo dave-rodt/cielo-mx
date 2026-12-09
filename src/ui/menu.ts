@@ -34,12 +34,13 @@ export interface MenuHooks {
 }
 
 type TimeChoice = 'now' | 'morning' | 'noon' | 'golden' | 'night';
-type WxChoice = 'live' | 'clear' | 'scattered' | 'overcast' | 'windy';
+type WxChoice = 'live' | 'clear' | 'scattered' | 'overcast' | 'windy' | 'rain';
 const TIMES: [TimeChoice, string][] = [['now', 'Now'], ['morning', 'Morning'], ['noon', 'Noon'], ['golden', 'Golden hour'], ['night', 'Night']];
-// Manual weather presets: [wind from, kt, gust, visibility km, cover, base ft above ground]. Made-up skies, not real reports.
-const WX: [WxChoice, string, [number, number, number, number, string, number] | null][] = [
-  ['live', 'Live', null], ['clear', 'Clear', [270, 5, 0, 60, 'NONE', 4000]], ['scattered', 'Scattered', [250, 10, 0, 30, 'SCT', 3500]],
-  ['overcast', 'Low overcast', [200, 12, 0, 8, 'OVC', 1200]], ['windy', 'Windy', [300, 22, 32, 20, 'BKN', 5000]],
+// Manual weather presets: [wind from, kt, gust, visibility km, cover, base ft above ground, precipitation]. Made-up skies, not real reports.
+const WX: [WxChoice, string, [number, number, number, number, string, number, string] | null][] = [
+  ['live', 'Live', null], ['clear', 'Clear', [270, 5, 0, 60, 'NONE', 4000, '']], ['scattered', 'Scattered', [250, 10, 0, 30, 'SCT', 3500, '']],
+  ['overcast', 'Low overcast', [200, 12, 0, 8, 'OVC', 1200, '']], ['windy', 'Windy', [300, 22, 32, 20, 'BKN', 5000, '']],
+  ['rain', 'Rain', [160, 12, 20, 5, 'OVC', 1500, 'RA']],
 ];
 const TIPS = [
   'Press Esc (or the menu button) to pause, restart or change your flight.',
@@ -246,7 +247,7 @@ export class Menu {
     if (!w) wm.value = 'live';
     else {
       wm.value = 'manual';
-      ['mDir', 'mKt', 'mGust', 'mVis', 'mCover', 'mBase'].forEach((id, i) => setVal(id, String(w[i])));
+      ['mDir', 'mKt', 'mGust', 'mVis', 'mCover', 'mBase', 'mPrecip'].forEach((id, i) => setVal(id, String(w[i])));
       setVal('mTurb', '-1');
     }
     fire('wxMode');

@@ -65,3 +65,23 @@ export async function fetchTaf(icao: string): Promise<string> {
   return a[0]?.rawTAF ?? '';
 }
 export const fetchPireps = async (bbox: string) => parsePireps(await getJson(`pirep?bbox=${bbox}&age=3&format=json`));
+
+// Precipitation from a METAR's present-weather groups: intensity "-" light, none moderate, "+" heavy, then an optional
+// descriptor (SH showers, TS thunderstorm, FZ freezing...), then precipitation codes (DZ drizzle, RA rain, SN snow, SG snow
+// grains, PL ice pellets, GR hail, GS small hail, IC ice crystals, UP unknown). Sources: FMH-1 chapter 8
+// (https://webarchive.library.unt.edu/eot2008/20090115024600/http:/www.ofcm.gov/fmh-1/pdf/H-CH8.pdf), NZ CAA aerodrome weather
+// codes (https://www.aviation.govt.nz/assets/licensing-and-certification/meteorology/aerodrome-weather-codes.pdf).
+// The first precipitation group in the report is used; "VC" (in the vicinity), "RE" (recent) and the remarks are not
+// precipitation at the station. intensity: 0.35 light, 0.65 moderate, 1 heavy (scale for the visual effect, a taste value).
+export type PrecipKind = 'rain' | 'drizzle' | 'snow';
+export interface Precip { kind: PrecipKind; intensity: number }
+export function parsePrecip(raw: string): Precip | null {
+  for (const tok of raw.split(' RMK')[0].trim().split(/\s+/)) {
+    const m = /^([-+])?(MI|PR|BC|DR|BL|SH|TS|FZ)?((?:DZ|RA|SN|SG|PL|GR|GS|IC|UP)+)$/.exec(tok);
+    if (!m) continue;
+    const first = m[3].slice(0, 2);
+    const kind: PrecipKind = first === 'DZ' ? 'drizzle' : first === 'SN' || first === 'SG' || first === 'IC' ? 'snow' : 'rain';
+    return { kind, intensity: m[1] === '-' ? 0.35 : m[1] === '+' ? 1 : 0.65 };
+  }
+  return null;
+}

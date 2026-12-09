@@ -8,8 +8,10 @@ import { Sim } from './sim';
 import { Controls } from './ui/controls';
 import { Hud } from './ui/hud';
 import { mountTouchUI } from './ui/touch';
-import { Weather } from './weather/weather';
+import { Weather, type Conditions } from './weather/weather';
 import { WeatherFx, groundLight } from './weather/effects';
+import { PrecipFx } from './weather/precip';
+import { windAt } from './weather/wind';
 import { Traffic } from './traffic/traffic';
 import { Map2D } from './ui/map2d';
 import { eulerFromQ } from './flight/math';
@@ -138,6 +140,18 @@ function start() {
   controls.actions.menu = () => $('panel').classList.toggle('collapsed');
 
   const fx = new WeatherFx(viewer);
+  // Rain and snow, every frame: below the lowest cloud base (fading out over 100 m above it), moving with the camera.
+  const precip = new PrecipFx(viewer.scene);
+  let wxCond: Conditions | null = null; // the latest, from the 1 s weather loop
+  viewer.scene.preUpdate.addEventListener(() => {
+    const cond = wxCond; if (!cond) return;
+    const off = sim.running ? sim.model.mslOffset : fxOffset, hMsl = viewer.camera.positionCartographic.height + off;
+    const base = Math.min(Infinity, ...cond.clouds.map(c => cond.groundElevM + c.baseM));
+    const w = windAt(cond.profile, hMsl);
+    const m = sim.bodyMatrix, up = new Cesium.Cartesian3(-m[8], -m[9], -m[10]); // minus the body z axis (down)
+    precip.update(cond.precip, Math.min(1, Math.max(0, 1 - (hMsl - base) / 100)), [w[0], w[1]], sim.running ? sim.model.vel : [0, 0, 0], groundLight(fx.sunElevDeg),
+      sim.inCockpit ? { upW: up, windowDeg: sim.model.cfg.view.windowDeg } : null);
+  });
   let fxOffset = 0; // sea-level offset used before the first spawn (updated by every spawn)
   // Live traffic, details panel, follow camera, 2D map.
   const traffic = new Traffic(viewer);
@@ -171,9 +185,9 @@ function start() {
   const readManual = () => {
     const v = (id: string) => $<HTMLInputElement>(id).value;
     weather.manual = { windDir: +v('mDir') || 0, windKt: +v('mKt') || 0, gustKt: +v('mGust') || 0, visKm: Math.max(0.3, +v('mVis') || 16),
-      cover: v('mCover') as 'NONE', cloudBaseFt: +v('mBase') || 4000, turb: +v('mTurb') as -1 };
+      cover: v('mCover') as 'NONE', cloudBaseFt: +v('mBase') || 4000, turb: +v('mTurb') as -1, precip: v('mPrecip') };
   };
-  ['mDir', 'mKt', 'mGust', 'mVis', 'mCover', 'mBase', 'mTurb'].forEach(id => $(id).addEventListener('input', readManual));
+  ['mDir', 'mKt', 'mGust', 'mVis', 'mCover', 'mBase', 'mTurb', 'mPrecip'].forEach(id => $(id).addEventListener('input', readManual));
   wxMode.onchange = () => { weather.mode = wxMode.value as Weather['mode']; $('manual').style.display = wxMode.value === 'manual' ? 'block' : 'none'; readManual(); wxMode.blur(); };
   timeMode.onchange = () => { const c = timeMode.value === 'custom'; hour.style.display = $('hourLbl').style.display = c ? 'block' : 'none'; timeMode.blur(); };
   // Local mean solar time at the aircraft's longitude, today's UTC date.
@@ -208,7 +222,7 @@ function start() {
     traffic.preset = presetSel.value as PresetName; traffic.mslOffset = sim.running ? sim.model.mslOffset : fxOffset;
     traffic.tick(lat, lon); $('tfcStatus').textContent = traffic.enabled ? traffic.status : 'traffic off'; renderTfc();
     weather.tick(lat, lon); showWx();
-    const cond = weather.conditions;
+    const cond = weather.conditions; wxCond = cond;
     const agl = sim.running ? sim.model.out.aglM : Cesium.Cartographic.fromCartesian(viewer.camera.position).height;
     fx.setFog(cond.visM, agl);
     fx.setSun(clockFor(lon), lat, lon); setRunwayDaylight(groundLight(fx.sunElevDeg)); setCityLightsSun(fx.sunElevDeg); sim.sunElevDeg = fx.sunElevDeg; setGlareSun(fx.sunElevDeg);
