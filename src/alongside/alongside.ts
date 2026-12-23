@@ -11,6 +11,7 @@ import type { Sim } from '../sim';
 import { look } from '../ui/look';
 import { levelOf, type TurbLevel } from '../weather/turbulence';
 import type { Seat } from './link';
+import { buildProfile, takeoffUtc, tzFor, type Airfield, type Profile } from './estimate';
 
 const D = Math.PI / 180, G = 9.80665, FT = 0.3048, KT = 0.514444;
 export type Slot = 'right' | 'left' | 'behind' | 'above';
@@ -56,6 +57,10 @@ export function formationTargets(leader: { lat: number; lon: number; h: number; 
   return { ahead, right, up, dist: Math.hypot(ahead, right, up), iasCmd: me.ias * gsCmd / Math.max(30, me.gs), hdgCmd: (trackCmd + crab + 360) % 360, hCmd: leader.h + off[2] };
 }
 
+// Route file fields used (sample: https://vrs-standing-data.adsb.lol/routes/VO/VOI1407.json).
+interface RouteFile { airport_codes?: string; _airports?: { icao: string; lat: number; lon: number; alt_meters: number }[] }
+const EST_HEX = '~est'; // not a real ICAO address (those are 6 hex digits)
+
 export interface Summary { callsign: string; route: string; minutes: number; maxAltFt: number; worstTurb: TurbLevel; inSlotPct: number }
 
 // Fly Alongside: find the real flight, draw it as an A320neo, put the follower 100 m off its wing, hold formation, window seat view.
@@ -78,6 +83,10 @@ export class Alongside {
   private vsHist: number[] = []; private lastFetched = 0;
   private stats = { t0: 0, maxAltFt: 0, worst: 0, inSlot: 0, held: 0, wasAirborne: false };
   private realEdr = 0; private statusAt = 0;
+  // Estimated flight (no live data yet): flown from the takeoff time the person typed along the scheduled route, until a receiver hears it.
+  takeoff = ''; estimated = false;
+  private est: { prof: Profile; t0: number; dep: Airfield; arr: Airfield; zone: string } | null = null; private estAt = 0;
+  private routeFor: { cs: string; dep: Airfield; arr: Airfield } | null = null;
 
   constructor(private viewer: Cesium.Viewer, private traffic: Traffic, private sim: Sim) {
     this.rings = viewer.scene.primitives.add(new Cesium.PointPrimitiveCollection());
@@ -86,9 +95,10 @@ export class Alongside {
   }
 
   // known: the flight's latest data when it was picked from the traffic list (no lookup needed).
-  async start(callsigns: string[], seat: Seat | null, known?: Aircraft) {
+  // takeoff: "14:05" local at the departure airport, or '' (then only live data is used).
+  async start(callsigns: string[], seat: Seat | null, known?: Aircraft, takeoff = '') {
     this.stop();
-    this.tries = callsigns; this.seat = seat; this.callsign = callsigns[0];
+    this.tries = callsigns; this.seat = seat; this.callsign = callsigns[0]; this.takeoff = takeoff;
     this.state = 'searching'; this.status = `Looking for ${callsigns.join(' or ')}…`; this.onChange();
     if (known && !known.onGround) { await this.begin(known); return; }
     await this.search();
@@ -101,29 +111,72 @@ export class Alongside {
     if (this.sim.beforeStep === this.formationStep) this.sim.beforeStep = null;
     this.sim.camOverride = false; this.window = false; look.active = this.sim.cam === 'cockpit';
     this.sim.realTurb = null;
+    this.traffic.drop(EST_HEX); this.traffic.hidden.delete(EST_HEX); this.est = null; this.estimated = false;
     this.state = 'idle'; this.hex = ''; this.status = ''; this.onChange();
   }
 
+  private looking = () => this.state === 'searching' || this.state === 'waiting' || (this.state === 'flying' && this.estimated);
   private async search() {
     for (const cs of this.tries) {
       let found: Aircraft[] = [];
       try { found = await fetchCallsign(cs); }
-      catch (e) { this.status = `Live data unavailable (${(e as Error).message}). Retrying in 60 s.`; this.later(); return; }
-      if (this.state !== 'searching' && this.state !== 'waiting') return; // stopped meanwhile
+      catch (e) { if (!this.estimated) this.status = `Live data unavailable (${(e as Error).message}). Retrying in 60 s.`; break; }
+      if (!this.looking()) return; // stopped meanwhile
       const air = found.find(a => !a.onGround), any = found[0];
       if (air) { this.callsign = cs; await this.begin(air); return; }
-      if (any) { this.callsign = cs; this.status = `${cs} is on the ground. Starting when it takes off (checking every 60 s).`; }
+      if (any && !this.estimated) { this.callsign = cs; this.status = `${cs} is on the ground. Starting when it takes off (checking every 60 s).`; }
     }
-    if (this.state === 'searching' || this.state === 'waiting') {
-      if (!this.status.includes('on the ground')) this.status = `${this.tries.join(' / ')} is not airborne yet (or no receiver hears it). Checking every 60 s.`;
-      this.state = 'waiting'; this.later();
-    }
+    if (!this.looking()) return;
+    if (this.estimated) { this.later(60_000); return; } // keep flying the estimate, look again in 60 s
+    if (this.takeoff && await this.tryEstimate()) return;
+    if (!this.status.includes('on the ground') && !this.est) this.status = `${this.tries.join(' / ')} is not airborne yet (or no receiver hears it). Checking every 60 s.`;
+    this.state = 'waiting'; this.later(this.est ? Math.min(60_000, Math.max(1000, this.est.t0 + 15_000 - Date.now())) : 60_000);
   }
-  private later() { this.state = 'waiting'; this.onChange(); this.retry = window.setTimeout(() => void this.search(), 60_000); }
+  private later(ms: number) { this.onChange(); clearTimeout(this.retry); this.retry = window.setTimeout(() => void this.search(), ms); }
+
+  // Start the estimated flight if the takeoff time has passed (15 s after it, about 600 ft up). True when it started.
+  private async tryEstimate(): Promise<boolean> {
+    if (!this.est) {
+      const r = this.routeFor ?? await this.findRoute();
+      if (!this.looking()) return false;
+      if (!r) { this.status = `No scheduled route for ${this.tries.join(' / ')}, so its position cannot be estimated. Waiting for live data (checking every 60 s).`; this.takeoff = ''; return false; }
+      const zone = tzFor(r.dep.icao), t0 = takeoffUtc(this.takeoff, zone, Date.now());
+      if (t0 === null) { this.takeoff = ''; return false; }
+      this.est = { prof: buildProfile(r.dep, r.arr), t0, dep: r.dep, arr: r.arr, zone: zone ? `${r.dep.icao} time` : 'your time' };
+    }
+    const e = this.est, t = (Date.now() - e.t0) / 1000;
+    if (t < 15) { this.status = `${this.callsign} ${e.dep.icao} → ${e.arr.icao}: takeoff ${this.takeoff} (${e.zone}), in ${Math.max(1, Math.round(-t / 60))} min. The estimated position starts then; live data replaces it when a receiver hears the flight.`; return false; }
+    if (t > e.prof.durationS) { this.status = `By the takeoff time ${this.takeoff} (${e.zone}), ${this.callsign} has landed (estimated). Check the time.`; return false; }
+    this.estimated = true; this.callsign = this.routeFor!.cs;
+    await this.begin(this.estAircraft());
+    this.later(60_000); // keep looking for the live flight
+    return true;
+  }
+  // Scheduled route of the first callsign that has one; the first leg if it lists several.
+  private async findRoute() {
+    for (const cs of this.tries) {
+      const j = await this.routeFile(cs), ap = j?._airports;
+      if (ap && ap.length >= 2 && [ap[0], ap[1]].every(a => Number.isFinite(a.lat) && Number.isFinite(a.lon))) {
+        const f = (a: (typeof ap)[0]): Airfield => ({ icao: a.icao, lat: a.lat, lon: a.lon, elevM: Number.isFinite(a.alt_meters) ? a.alt_meters : 0 });
+        return this.routeFor = { cs, dep: f(ap[0]), arr: f(ap[1]) };
+      }
+    }
+    return null;
+  }
+  private estAircraft(): Aircraft {
+    const e = this.est!, p = e.prof.at((Date.now() - e.t0) / 1000);
+    return { hex: EST_HEX, callsign: this.callsign, reg: null, type: 'A20N', lat: p.lat, lon: p.lon, altBaroM: p.altM, altGeoM: p.onGround ? p.altM - this.traffic.mslOffset : null,
+      gsMs: p.gsMs, trackDeg: p.trackDeg, vsMs: p.vsMs, onGround: p.onGround, cls: 'large', ageS: 0, source: 'estimate' };
+  }
 
   private async begin(ac: Aircraft) {
+    // Live data for a flight that was being estimated: move to the real one. The follower is moved too when the estimate was off by
+    // more than 3 km (closing that in formation would take minutes); otherwise formation hold closes the gap.
+    const fromEst = this.estimated && ac.hex !== EST_HEX, was = fromEst ? this.traffic.get(EST_HEX) : null;
+    if (fromEst) { this.traffic.drop(EST_HEX); this.traffic.hidden.delete(EST_HEX); this.estimated = false; this.est = null; clearTimeout(this.retry); }
+    this.view?.destroy(); this.view = null; this.rings.removeAll(); this.tags.removeAll(); this.ring = this.tag = null;
     this.hex = ac.hex; this.traffic.inject(ac); this.traffic.anchor = ac.hex; this.traffic.hidden.add(ac.hex);
-    this.route = ''; void this.loadRoute(this.callsign);
+    if (!fromEst) { this.route = ''; void this.loadRoute(this.callsign); }
     // Sea-level offset from the nearest airport (as at a runway spawn): dataset elevation minus terrain height there.
     let best = AIRPORTS[0], bd = Infinity;
     for (const a of AIRPORTS) { const d = distanceKm(ac.lat, ac.lon, a.lat, a.lon); if (d < bd) { bd = d; best = a; } }
@@ -133,27 +186,32 @@ export class Alongside {
     this.traffic.snap(ac.hex); // start beside where the flight is now, not where the drawn icon is still easing from
     const L = this.traffic.get(ac.hex)!;
     const off = SLOTS[this.slot], [la, lo] = destination(...destination(L.lat, L.lon, L.track, off[0]), (L.track + 90) % 360, off[1]);
-    this.pickAircraft(ac.gsMs ?? 0);
-    this.sim.startInAir({ lat: la, lon: lo, h: L.hM + off[2], headingDeg: L.track, tasMps: Math.max(70, ac.gsMs ?? 120), gammaRad: Math.atan2(ac.vsMs ?? 0, Math.max(50, ac.gsMs ?? 100)), mslOffset });
+    const gapKm = was ? distanceKm(was.lat, was.lon, L.lat, L.lon) : Infinity;
+    if (fromEst) this.sim.say(`Live data for ${this.callsign} found: the estimate was ${gapKm.toFixed(1)} km off.`, 8);
+    this.pickAircraft(this.estimated ? 450 * KT : ac.gsMs ?? 0); // an estimated flight will reach cruise speed
+    if (gapKm > 3) this.sim.startInAir({ lat: la, lon: lo, h: L.hM + off[2], headingDeg: L.track, tasMps: Math.max(70, ac.gsMs ?? 120), gammaRad: Math.atan2(ac.vsMs ?? 0, Math.max(50, ac.gsMs ?? 100)), mslOffset });
     this.view = new AircraftView(this.viewer.scene, A320.shape, A320.gear.wheels, '#ffffff', true);
     const gold = Cesium.Color.fromCssColorString('#ffd166'), noDepth = Number.POSITIVE_INFINITY;
     this.ring = this.rings.add({ pixelSize: 30, color: Cesium.Color.TRANSPARENT, outlineColor: gold, outlineWidth: 3, disableDepthTestDistance: noDepth });
-    this.tag = this.tags.add({ position: Cesium.Cartesian3.ZERO, text: this.callsign, font: 'bold 13px system-ui', fillColor: LABEL_FILL, outlineColor: Cesium.Color.BLACK, outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+    this.tag = this.tags.add({ position: Cesium.Cartesian3.ZERO, text: this.callsign, font: 'bold 26px system-ui', scale: 0.5, fillColor: LABEL_FILL, outlineColor: Cesium.Color.BLACK, outlineWidth: 6, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
       pixelOffset: new Cesium.Cartesian2(0, -28), verticalOrigin: Cesium.VerticalOrigin.BOTTOM, disableDepthTestDistance: noDepth });
-    this.stats = { t0: performance.now(), maxAltFt: 0, worst: 0, inSlot: 0, held: 0, wasAirborne: true };
-    this.vsHist = []; this.lastFetched = 0; this.summary = null;
+    if (!fromEst) { this.stats = { t0: performance.now(), maxAltFt: 0, worst: 0, inSlot: 0, held: 0, wasAirborne: true }; this.summary = null; }
+    this.vsHist = []; this.lastFetched = 0;
     this.state = 'flying'; this.status = ''; this.setHold(this.hold); this.onChange();
   }
 
   // Scheduled route from adsb.lol's route files (VRS standing data, CORS open, checked 2026-12-08). It is the timetable route for
   // the callsign, not proof of today's flight, so it is labeled "scheduled".
   private async loadRoute(cs: string) {
-    try {
-      const r = await fetch(`https://vrs-standing-data.adsb.lol/routes/${cs.slice(0, 2)}/${cs}.json`);
-      if (!r.ok) return;
-      const j = await r.json() as { airport_codes?: string };
-      if (j.airport_codes && /^[A-Z0-9-]+$/.test(j.airport_codes) && j.airport_codes !== 'unknown') { this.route = j.airport_codes.replace(/-/g, ' → '); this.onChange(); }
-    } catch { /* no route: fine */ }
+    const j = await this.routeFile(cs);
+    if (j?.airport_codes && /^[A-Z0-9-]+$/.test(j.airport_codes) && j.airport_codes !== 'unknown') { this.route = j.airport_codes.replace(/-/g, ' → '); this.onChange(); }
+  }
+  private routeFiles = new Map<string, RouteFile | null>();
+  private async routeFile(cs: string): Promise<RouteFile | null> {
+    if (this.routeFiles.has(cs)) return this.routeFiles.get(cs)!;
+    let j: RouteFile | null = null;
+    try { const r = await fetch(`https://vrs-standing-data.adsb.lol/routes/${cs.slice(0, 2)}/${cs}.json`); if (r.ok) j = await r.json() as RouteFile; } catch { /* no route: fine */ }
+    this.routeFiles.set(cs, j); return j;
   }
 
   setSlot(s: Slot) { this.slot = s; }
@@ -197,14 +255,16 @@ export class Alongside {
 
   private frame() {
     if (this.state !== 'flying') return;
+    if (this.estimated && this.est && Date.now() - this.estAt > 1000) { this.estAt = Date.now(); this.traffic.inject(this.estAircraft()); }
     const L = this.leader();
     if (!L) { this.status = 'Lost the real flight (no data).'; return; }
+    if (this.estimated && L.ac.onGround) { this.arrive(); return; } // the estimate reached the arrival airport
     const age = L.ageS;
     // New report: vertical rate history for the turbulence estimate, landing check.
     const fetched = L.ac.ageS;
     if (fetched !== this.lastFetched) {
       this.lastFetched = fetched;
-      if (L.ac.vsMs !== null && !L.ac.onGround) { this.vsHist.push(L.ac.vsMs * 196.85); if (this.vsHist.length > 8) this.vsHist.shift(); }
+      if (L.ac.vsMs !== null && !L.ac.onGround && !this.estimated) { this.vsHist.push(L.ac.vsMs * 196.85); if (this.vsHist.length > 8) this.vsHist.shift(); }
       this.realEdr = turbFromVs(this.vsHist);
       this.sim.realTurb = this.realEdr > 0.02 ? { edr: this.realEdr, name: 'real flight data' } : null;
       if (L.ac.onGround && this.stats.wasAirborne) { this.arrive(); return; }
@@ -232,8 +292,10 @@ export class Alongside {
     // Status text 4 times a second (building strings every frame makes garbage for Safari to collect).
     const now = performance.now(); if (now - this.statusAt < 250) return; this.statusAt = now;
     const pct = s.held > 0 ? Math.round(100 * s.inSlot / s.held) : 0;
+    const e = this.estimated ? this.est : null;
     this.status = `${this.callsign}${this.route ? '  ' + this.route + ' (scheduled)' : ''}\n` +
-      `Data age ${Math.round(age)} s${age > 30 ? ' (old, positions estimated)' : ''}   ${Math.round((L.ac.altBaroM ?? 0) / FT / 100) * 100} ft   ${Math.round(L.gs / KT)} kt\n` +
+      (e ? `ESTIMATED position: no live data yet (checking every 60 s). Takeoff ${this.takeoff} (${e.zone}), ${Math.round((Date.now() - e.t0) / 60000)} min ago   ${Math.round((L.ac.altBaroM ?? 0) / FT / 100) * 100} ft   ${Math.round(L.gs / KT)} kt\n`
+        : `Data age ${Math.round(age)} s${age > 30 ? ' (old, positions estimated)' : ''}   ${Math.round((L.ac.altBaroM ?? 0) / FT / 100) * 100} ft   ${Math.round(L.gs / KT)} kt\n`) +
       `Slot ${this.slot}: ${Math.round(d)} m away   In position ${pct}%${this.hold ? '' : '   (formation hold off)'}` +
       (this.hold && m.throttle > 0.98 && this.err.ahead > 50 ? `\nFull power and still behind: the real flight is faster than the ${this.sim.cfg.short} can fly here` : '') +
       (this.realEdr > 0.05 ? `\nBumps in the real flight's data: ${levelOf(this.realEdr)} (estimated)` : '');
@@ -253,6 +315,6 @@ export class Alongside {
     this.summary = { callsign: this.callsign, route: this.route || 'route unknown', minutes: Math.round((performance.now() - s.t0) / 60000),
       maxAltFt: Math.round(s.maxAltFt / 100) * 100, worstTurb: levelOf(s.worst), inSlotPct: s.held > 0 ? Math.round(100 * s.inSlot / s.held) : 0 };
     this.state = 'arrived'; this.setWindow(false); this.setHold(false);
-    this.status = `${this.callsign} has landed.`; this.onChange();
+    this.status = `${this.callsign} has landed${this.estimated ? ' (estimated: no live data seen)' : ''}.`; clearTimeout(this.retry); this.onChange();
   }
 }

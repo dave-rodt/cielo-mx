@@ -33,8 +33,11 @@
     #tfc button { width: 100%; font-size: 15px; padding: 8px; border: 0; border-radius: 6px; margin-top: 4px; background: #2b7de9; color: #fff; }
     #tfc button.alt { background: #3a4656; } #tfc button:disabled { opacity: .5; }
     #tfc .row { display: flex; gap: 6px; } #tfc .row button { margin-top: 0; }
+    #tlabels { position: fixed; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
+    #tlabels .tl { position: absolute; left: 0; top: 0; white-space: pre; text-align: center; font: 12px/1.15 system-ui, sans-serif; color: #d9e0e8;
+      text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 0 3px #000; will-change: transform; }
     #tfcCredit { font: 11px system-ui; color: #cfd8e3; background: rgba(10,14,20,.7); padding: 4px 8px; border-radius: 8px; }
-    #tfcCredit a, #credits a { color: #9cc9ff; } #credits { font: 10px system-ui; opacity: .75; margin-top: 8px; max-width: 230px; }
+    #tfcCredit a, #credits a, #alFa { color: #9cc9ff; } #credits { font: 10px system-ui; opacity: .75; margin-top: 8px; max-width: 230px; }
     #tfcStatus { font: 11px ui-monospace, monospace; color: #b8e0ff; margin-top: 4px; max-width: 230px; white-space: pre-wrap; }
     #wx { margin-top: 8px; font: 11px/1.3 ui-monospace, monospace; white-space: pre-wrap; opacity: .9; color: #b8e0ff; max-width: 230px; }
     #stats { margin-top: 8px; font: 12px ui-monospace, monospace; white-space: pre; opacity: .9; }
@@ -49,7 +52,8 @@
     #hudInfo b { font: bold 12px ui-monospace, monospace; white-space: nowrap; }
     #hudInfo div.ok b { color: #9cf09c; } #hudInfo div.warn b { color: #ffd166; } #hudInfo div.ap b { color: #e58ae5; }
     #hudInfo p { flex-basis: 100%; margin: 2px 0 0; text-align: right; font: 11px ui-monospace, monospace; white-space: pre-line; text-shadow: 0 0 3px #000; }
-    #hudTop { position: absolute; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); text-align: center; text-shadow: 0 0 4px #000; }
+    #hudTop { position: fixed; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); text-align: center; text-shadow: 0 0 4px #000; }
+    #hudInfo #hudTop, #hudInfo #hudTop div { background: none; padding: 0; min-width: 0; }
     #hudWarn { color: #ff6b6b; font: bold 15px ui-monospace, monospace; }
     #hudMsg { color: #9cf09c; font: 12px ui-monospace, monospace; max-width: 420px; }
     /* Touch screens: throttle, stick and buttons own the bottom, so the instruments go to the top (menu title left, map right). */
@@ -63,6 +67,10 @@
       #hudInfo p { text-align: center; }
       #hudTop { top: 120px; }
     }
+    /* Where the readouts are at the top (touch screens and the cockpit view), the warning and message lines flow under the boxes and the
+       turbulence line instead of sitting at a fixed spot where they overlapped it. */
+    @media (pointer: coarse) { #hudInfo #hudTop { position: static; transform: none; order: 2; flex-basis: 100%; } #hudInfo p { order: 1; } }
+    #hud.ck #hudInfo #hudTop { position: static; transform: none; order: 2; flex-basis: 100%; } #hud.ck #hudInfo p { order: 1; }
     /* While flying on a Mac the menu folds to its title and the button bar hides with it (the keys still work). */
     @media (pointer: fine) { body.flying:has(#panel.collapsed) #btns { display: none; } }
     #panel.collapsed strong::after { content: '  ▸ menu (H)'; font-weight: normal; opacity: .7; font-size: 12px; }
@@ -95,11 +103,15 @@
     #bottom > * { pointer-events: auto; }
     #btns { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
     /* Cockpit panel look: gunmetal groups, beveled switches with a lamp strip on top (green when the system is on). */
-    .grp { display: flex; gap: 6px; padding: 8px; border-radius: 14px; background: linear-gradient(#1c2532, #0d131c); border: 1px solid rgba(255,255,255,.14);
-      box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 6px 18px rgba(0,0,0,.45); }
+    .grp { display: flex; gap: 6px; padding: 8px; border-radius: 14px; background: linear-gradient(rgba(28,37,50,.55), rgba(13,19,28,.55)); border: 1px solid rgba(255,255,255,.12);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 6px 18px rgba(0,0,0,.3); }
+    /* Side column (right edge, above the stick): Pause, Restart, Free cam, Tilt. */
+    #side { position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: 220px; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+    #side .grp { display: grid; grid-template-columns: 1fr 1fr; }
+    #side .grp[data-name=tilt] { display: none; } #side .grp[data-name=tilt].open { display: grid; }
     .grp[data-name=tilt] { display: none; } .grp[data-name=tilt].open { display: flex; }
     .grp button { position: relative; min-width: 64px; min-height: 50px; padding: 16px 8px 6px; border-radius: 8px; border: 1px solid #05080d;
-      background: linear-gradient(#2c3747, #19212e); color: #e8eef6; font: 700 13px/1.15 system-ui; letter-spacing: .05em; text-transform: uppercase; touch-action: none;
+      background: linear-gradient(rgba(44,55,71,.75), rgba(25,33,46,.75)); color: #e8eef6; font: 700 13px/1.15 system-ui; letter-spacing: .05em; text-transform: uppercase; touch-action: none;
       box-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 2px 0 #05080d; }
     .grp button small { display: block; font-weight: 400; opacity: .55; font-size: 10px; letter-spacing: .1em; }
     .grp button::before { content: ''; position: absolute; left: 50%; top: 5px; width: 24px; height: 4px; margin-left: -12px; border-radius: 2px; background: #2a3342; }
@@ -110,13 +122,14 @@
       #thr { width: 96px; height: 300px; border-radius: 16px; } #thr span { font-size: 15px; top: 8px; }
       #stick { width: 250px; height: 250px; } #knob { width: 92px; height: 92px; margin: -46px 0 0 -46px; }
       #bottom { width: min(760px, calc(100% - 520px)); }
+      #side { bottom: 340px; } #side .grp button { min-width: 84px; }
       .grp button { min-width: 64px; min-height: 66px; padding: 20px 6px 8px; font-size: 14px; }
       .grp button small { font-size: 11px; } .grp button::before { width: 30px; height: 5px; top: 7px; margin-left: -15px; }
       #apBtns button { font-size: 17px; padding: 16px 16px; min-height: 56px; }
     }
     #apBtns { display: flex; gap: 6px; }
     #apBtns[hidden] { display: none; }
-    #apBtns button { font: 14px system-ui; padding: 10px 12px; border: 0; border-radius: 8px; background: rgba(150,60,200,.9); color: #fff; touch-action: none; }
+    #apBtns button { font: 14px system-ui; padding: 10px 12px; border: 0; border-radius: 8px; background: rgba(150,60,200,.7); color: #fff; touch-action: none; }
     #tiltMsg { position: absolute; left: 50%; transform: translateX(-50%); bottom: 90px; max-width: 60%; text-align: center; color: #ffd166; font: 12px system-ui; }
     #panel.collapsed > :not(strong) { display: none; } #panel strong { cursor: pointer; }
     #notice { position: fixed; inset: 0; z-index: 10; display: none; background: rgba(0,0,0,.88); color: #eee;
@@ -164,6 +177,7 @@
     <section data-tab="along" hidden>
       <label>Flight number (VOI1234 or Y4 1234)</label><input id="alFlight" autocomplete="off" autocapitalize="characters" placeholder="VOI1234">
       <label>Seat (optional, for the window view)</label><input id="alSeat" autocomplete="off" autocapitalize="characters" placeholder="23A">
+      <label>Takeoff time, local at departure (optional: shows an estimated position until live data arrives). <a id="alFa" target="_blank" rel="noopener" hidden>Look it up on FlightAware</a></label><input id="alTakeoff" type="time">
       <div class="row"><button id="alStart">Fly alongside</button><button id="alStop" class="alt">Stop</button></div>
       <div id="alStatus"></div>
       <label>Position</label>
@@ -172,7 +186,7 @@
       <div class="row"><button id="alWindow" class="alt">Window seat view</button><button id="alLook" class="alt">Look by moving the iPad</button></div>
       <div id="alSummary"></div>
       <label>Make a link for a follower</label>
-      <div class="row"><input id="lnFlight" placeholder="Y4 1234" autocapitalize="characters"><input id="lnSeat" placeholder="23A" autocapitalize="characters"></div>
+      <div class="row"><input id="lnFlight" placeholder="Y4 1234" autocapitalize="characters"><input id="lnSeat" placeholder="23A" autocapitalize="characters"><input id="lnTakeoff" type="time" title="Takeoff time, local at departure (optional)"></div>
       <button id="lnMake" class="alt">Copy share link</button><div id="lnOut"></div>
     </section>
     <section data-tab="set" hidden>
@@ -201,7 +215,7 @@
       <button id="tfcAlong" class="alt">Fly alongside</button>
     </div>
   </div>
-  <div id="hud"><canvas id="pfd"></canvas><div id="hudInfo"><p></p></div><div id="hudTop"><div id="hudWarn"></div><div id="hudMsg"></div></div></div>
+  <div id="hud"><canvas id="pfd"></canvas><div id="hudInfo"><div id="hudTop"><div id="hudWarn"></div><div id="hudMsg"></div></div><p></p></div></div>
   <div id="windowFrame"><div></div></div>
   <div id="touch"></div>
   <div id="notice"><div>

@@ -10,12 +10,15 @@
 | Open-Meteo | Winds at pressure levels, CAPE, cloud cover | CC BY 4.0, free tier NON-COMMERCIAL only (600/min, 10,000/day) | https://open-meteo.com/en/terms |
 | EDR turbulence categories | Turbulence labels | 2001 ICAO mid-size values as quoted by UCAR (0.1 / 0.3 / 0.5) | https://cpaess.ucar.edu/sites/default/files/2023-08/Sharman-Bob.pdf |
 | adsb.lol API | Live aircraft positions | ODbL 1.0 (show "adsb.lol"), 500 requests/day per IP without a key | https://www.adsb.lol/docs/open-data/api/ |
+| Cesium OSM Buildings (ion asset 96188) | 3D buildings on Medium | OpenStreetMap data, ODbL (attribution shown by the Cesium credit bar); free with the ion community tier | https://cesium.com/platform/cesium-ion/content/cesium-osm-buildings/ |
 | OpenStreetMap tiles | 2D map | ODbL, tile usage policy (attribution, no prefetch, no offline) | https://operations.osmfoundation.org/policies/tiles/ |
 | Leaflet 1.9.4 | 2D map library | BSD-2-Clause | https://leafletjs.com |
 | A320neo specifications | Flight model | Facts, cited in src/flight/aircraft.ts | Airbus Aircraft Characteristics A320 (2023-05), EASA TCDS A.064 and E.110 |
 | P-51D specifications | Flight model (geometry from the FlightGear JSBSim file, see below) | Facts, cited in src/flight/aircraft.ts | Wright Field and NAA test reports at wwiiaircraftperformance.org, warbirdsresourcegroup.org, mustangsmustangs.com |
 | Airline codes | Flight number lookup | Facts | Wikipedia, List of airlines of Mexico (checked 2026-12-08) |
 | adsb.lol route files (VRS standing data) | Scheduled route of a followed flight | Served by adsb.lol, shown as "scheduled" | https://vrs-standing-data.adsb.lol/routes/ |
+| EUROCONTROL Aircraft Performance Database (A320) | Estimated climb, cruise and descent of a followed flight before live data | Typical values used as estimates, cited in src/alongside/estimate.ts | https://contentzone.eurocontrol.int/aircraftperformance/ |
+| IANA time zone database | Takeoff time at the departure airport | Public domain, through the browser's Intl API | https://www.iana.org/time-zones |
 | Sounds | Engine, wind, warnings | Synthesized in code (no recordings) | src/audio/sound.ts |
 | App icon | PWA icon | Drawn for this project (public/icon.svg) | |
 | NASA Black Marble "Earth at Night" (Cesium ion asset 3812) | City lights at night (Medium and High) | NASA imagery, generally not copyrighted in the US; acknowledge NASA as the source. Exact ion asset terms not confirmed (the ion asset page did not load); ion sends its credit text to the Cesium credit bar | https://www.nasa.gov/nasa-brand-center/images-and-media/ |

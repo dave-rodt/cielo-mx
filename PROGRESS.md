@@ -394,3 +394,25 @@ Simplifications (known): no fuel burn, no wind or turbulence (Phase 3), flat gro
 - Touch UI (`src/ui/touch.ts`, styles in `index.html`): throttle 96x300, stick 250 px, buttons in panel groups (Flight, Systems, Sim) with the key in small type and a lamp that lights for gear down, autopilot on, sound on and brake held. Tilt buttons fold behind one Tilt button (untested feature).
 - Mazatlán (MMMZ) is the first airport and the default at every start (`src/main.ts`).
 - Checked headless with an iPad-sized touch viewport (1180x820). Not checked on a real iPad: test sizes and reach with both thumbs, and the portrait layout (the groups stack in one column below about 900 px).
+
+## iPad layout and label fixes
+- Plane labels are HTML text over the globe (`#tlabels` in `index.html`, `Traffic.frame` in `src/traffic/traffic.ts`): crisp at any render scale. Cockpit view keeps the Cesium labels (they must be hidden by the cockpit). Other Cesium labels are drawn at 2x size, shown at scale 0.5.
+- Touch buttons: the Flight and Systems groups sit at the bottom edge, more transparent; Pause, Restart, Free cam and Tilt are a 2x2 block on the right edge above the stick, off the aircraft.
+- HUD: on touch screens and in the cockpit view the warning and message lines flow under the readouts and the turbulence line (`#hudTop` moved into `#hudInfo`), so "Autopilot off (pilot input)" no longer overlaps the turbulence text.
+- Checked headless with an iPad-sized touch viewport. Not checked on a real iPad.
+
+## 3D buildings on Medium
+- Medium (and High when the Google tiles are off or fail) shows Cesium OSM Buildings: OpenStreetMap footprints extruded to height (`setOsmBuildings` in `src/globe/tiles.ts`, preset field `buildings`). Colors: the OSM colour tag when set, else warm stucco tones, light concrete for towers over 30 m, gray for sheds and hangars. They get the same fog and daylight as the ground (custom shader).
+- Medium terrain detail raised (`maxScreenSpaceError` 3 to 2): sharper mountains and coast.
+- They are not physics ground: on Medium the aircraft passes through them. On High the Google tiles are the ground.
+- Checked headless at Mazatlán: about 1,500 to 9,000 buildings load depending on the view, no console errors; 112 tests and build pass.
+- High (Google 3D tiles) still looks far better in Mazatlán (real houses, Cerro del Crestón, lighthouse). Headless shows rows of dark dots on the sea with the Google tiles, with or without shadows; not checked on a real GPU.
+- Not measured: cost on the iPad and the HP PC. Test steps: Quality Medium, Free Flight at MMMZ, fly over the city and Zona Dorada at 300 to 1,000 ft; watch for stutter or blocks floating or sinking. Turn off with `buildings: false` in `src/core/presets.ts`.
+
+## Following Y4 1407 (VOI1407)
+- Route file: VOI1407 is scheduled MMMZ to MMGL. Live coverage near Mazatlán is thin: at 13:00 local on 2026-12-14, adsb.lol, airplanes.live, adsb.fi and OpenSky showed no aircraft below cruise altitude within 120 NM of MZT. So the flight likely appears only after it climbs. Fly Alongside keeps checking every 60 s and starts on its own.
+- Estimated position before live data (`src/alongside/estimate.ts`, `Alongside.tryEstimate`): type the takeoff time (local at the departure airport) in Fly Alongside, or add `&dep=14:05` to the share link. With no live data, the game flies the scheduled route (adsb.lol route file) from that time with a typical A320 climb, cruise and descent (EUROCONTROL performance data, no wind), labeled ESTIMATED. It keeps checking for live data every 60 s and moves to the real flight when it appears; the follower is moved too if the estimate was more than 3 km off.
+- MZT to GDL comes out at 37 min airborne at FL310 (estimated).
+- Checked headless: share link with a takeoff 10 minutes ago starts the estimate beside the A320 at FL200; a fake live report 2 km away switches without moving the follower, 10 km away moves it. 117 tests pass. Not checked: a real switch from estimate to live.
+- Test steps (Mac or iPad): Fly Alongside, flight Y4 1407, takeoff time 10 minutes before now in Mazatlán time (one hour behind Mexico City), Fly alongside. Expect the ESTIMATED line in the status and the HUD.
+- Fly Alongside shows a "Look it up on FlightAware" link for the typed flight (opens flightaware.com/live/flight/VOI1407). The person reads the departure time and types it. FlightAware's terms allow only human browsing, so the game does not read the page itself. Automatic takeoff time would need AeroAPI (Personal tier, free up to US$5 a month, needs an account).

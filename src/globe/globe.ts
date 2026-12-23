@@ -3,7 +3,7 @@ import { AIRPORTS, type Airport, type Runway, type RunwayEnd } from '../data/air
 import { PRESETS, type PresetName } from '../core/presets';
 import { bearingDeg, destination } from './geo';
 import { RunwayView } from './runway';
-import { setGoogleTiles, tilesReady, tilesIdle, groundAt, seedGround } from './tiles';
+import { setGoogleTiles, setOsmBuildings, tilesReady, tilesIdle, groundAt, seedGround } from './tiles';
 
 const NM = 1852;
 
@@ -196,10 +196,12 @@ export function applyPreset(viewer: Cesium.Viewer, name: PresetName) {
   fpsCap = p.fpsCap;
   setGlare(viewer.scene, p.glare);
   setGrade(viewer.scene, p.grade);
-  setGoogleTiles(viewer, p.tiles);
+  void setGoogleTiles(viewer, p.tiles).then(() => setOsmBuildings(viewer, p.buildings));
 }
 
 // Label text is light gray, not pure white, so the bloom pass (threshold 0.93) does not smear it.
+// Labels are drawn at 2x size and shown at scale 0.5 (font and outline doubled): Cesium rasterizes label text at its font size, so a 12 px font looks blurry
+// and blocky on a high-density screen or at a reduced render scale; the 2x texture is sampled down and stays sharp.
 export const LABEL_FILL = Cesium.Color.fromCssColorString('#d9e0e8');
 const airportEntities: { e: Cesium.Entity; large: boolean }[] = [];
 function addAirportLabels(viewer: Cesium.Viewer) {
@@ -209,8 +211,8 @@ function addAirportLabels(viewer: Cesium.Viewer) {
       position: Cesium.Cartesian3.fromDegrees(a.lon, a.lat, a.elevM + 30),
       point: { pixelSize: 6, color: Cesium.Color.ORANGE, heightReference: Cesium.HeightReference.NONE,
         disableDepthTestDistance: Number.POSITIVE_INFINITY, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 2_500_000) },
-      label: { text: `${a.icao}  ${a.city}`, font: '13px system-ui', fillColor: LABEL_FILL, outlineColor: Cesium.Color.BLACK,
-        outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new Cesium.Cartesian2(10, -2),
+      label: { text: `${a.icao}  ${a.city}`, font: '26px system-ui', scale: 0.5, fillColor: LABEL_FILL, outlineColor: Cesium.Color.BLACK,
+        outlineWidth: 6, style: Cesium.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new Cesium.Cartesian2(10, -2),
         horizontalOrigin: Cesium.HorizontalOrigin.LEFT, disableDepthTestDistance: Number.POSITIVE_INFINITY,
         distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, a.type === 'large_airport' ? 2_500_000 : 500_000) },
     }) });

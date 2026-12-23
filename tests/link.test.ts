@@ -28,5 +28,7 @@ describe('share link and flight numbers', () => {
     const l = parseShareLink(new URL(url).search)!;
     expect(l.callsigns).toEqual(['VOI1234']); expect(l.seat?.window).toBe('left');
     expect(parseShareLink('?seat=1A')).toBeNull();
+    expect(parseShareLink(new URL(shareLinkFor('https://x.test/', 'Y4 1407', '', '9:05')).search)!.takeoff).toBe('09:05');
+    expect(parseShareLink('?flight=Y41407&dep=25:00')!.takeoff).toBe('');
   });
 });

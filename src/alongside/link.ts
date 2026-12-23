@@ -13,7 +13,7 @@ export const IATA_TO_ICAO: Record<string, string[]> = {
 };
 
 export interface Seat { row: number; letter: string; window: 'left' | 'right' | null }
-export interface ShareLink { callsigns: string[]; typed: string; seat: Seat | null }
+export interface ShareLink { callsigns: string[]; typed: string; seat: Seat | null; takeoff: string }
 
 // Callsigns to try for what the person typed: "VOI1234", "voi 1234", "Y4 1234", "Y41234", "AM 2510". Null if it does not look
 // like a flight number. Leading zeros in the number are dropped (callsigns do not carry them).
@@ -37,12 +37,16 @@ export function parseShareLink(search: string): ShareLink | null {
   const q = new URLSearchParams(search), f = q.get('flight');
   if (!f) return null;
   const cs = callsignsFor(f);
-  return cs ? { callsigns: cs, typed: f.trim().toUpperCase(), seat: parseSeat(q.get('seat')) } : null;
+  return cs ? { callsigns: cs, typed: f.trim().toUpperCase(), seat: parseSeat(q.get('seat')), takeoff: parseTakeoff(q.get('dep')) } : null;
 }
 
-export function shareLinkFor(base: string, flight: string, seat: string): string {
+// Takeoff time "14:05" (local at the departure airport), or '' when missing or malformed.
+export const parseTakeoff = (v: string | null) => { const m = (v ?? '').trim().match(/^([01]?\d|2[0-3]):([0-5]\d)$/); return m ? `${m[1].padStart(2, '0')}:${m[2]}` : ''; };
+
+export function shareLinkFor(base: string, flight: string, seat: string, takeoff = ''): string {
   const u = new URL(base); u.search = '';
   u.searchParams.set('flight', flight.toUpperCase().replace(/\s/g, ''));
   if (seat) u.searchParams.set('seat', seat.toUpperCase());
+  if (parseTakeoff(takeoff)) u.searchParams.set('dep', parseTakeoff(takeoff));
   return u.toString();
 }

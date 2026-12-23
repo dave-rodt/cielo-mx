@@ -16,7 +16,7 @@ interface Track {
   ac: Aircraft; fetchedAt: number; missed: number; visible: boolean;
   lat: number; lon: number; hM: number; track: number; // smoothed values that are drawn
   dLat: number; dLon: number; dH: number;             // drawn minus predicted when a new report came in; fades out over about 1 s
-  bb: Cesium.Billboard; lb: Cesium.Label; iconKey: string;
+  bb: Cesium.Billboard; lb: Cesium.Label; iconKey: string; el: HTMLDivElement;
 }
 export interface TrafficItem { hex: string; callsign: string; lat: number; lon: number; hM: number; track: number; cls: Aircraft['cls']; followed: boolean; selected: boolean; ageS: number }
 
@@ -33,10 +33,14 @@ export class Traffic {
   private bb: Cesium.BillboardCollection; private lb: Cesium.LabelCollection;
   private lastPoll = 0; private backoff = 0; private busy = false; private lastFrame = performance.now(); private lastText = 0; private lastRank = 0;
   private center: [number, number] = [19.4, -99.1]; private followEntity?: Cesium.Entity; private followPos = new Cesium.Cartesian3();
-  private carto = new Cesium.Cartographic();
+  private carto = new Cesium.Cartographic(); private tmp = new Cesium.Cartesian3();
   private noDepth = Number.POSITIVE_INFINITY; // see setDepthTest
+  // Labels are HTML text over the globe (crisp at any render scale; Cesium's own labels are drawn into the scaled-down frame and go blocky when
+  // dynamic resolution lowers it). HTML cannot be hidden by the cockpit, so from the cockpit (depth test on) the Cesium labels are used instead.
+  private dom = Object.assign(document.createElement('div'), { id: 'tlabels' });
 
   constructor(private viewer: Cesium.Viewer) {
+    document.body.appendChild(this.dom);
     this.bb = viewer.scene.primitives.add(new Cesium.BillboardCollection({ scene: viewer.scene }));
     this.lb = viewer.scene.primitives.add(new Cesium.LabelCollection({ scene: viewer.scene }));
     beforeFrame.addEventListener(() => this.frame()); // before Cesium points the Follow camera (see globe.ts)
@@ -85,6 +89,8 @@ export class Traffic {
     this.rank();
   }
 
+  // Remove one aircraft now (Fly Alongside drops its estimated flight when the live one appears).
+  drop(hex: string) { const t = this.tracks.get(hex); if (t) this.remove(hex, t); }
   // Add or refresh one aircraft from another source (the callsign lookup).
   inject(ac: Aircraft) { const t = this.tracks.get(ac.hex); if (t) this.refresh(t, ac, Date.now()); else this.create(ac, Date.now()); this.rank(); }
 
@@ -110,14 +116,15 @@ export class Traffic {
     const p = predict(ac, ac.ageS), h = heightOf(ac, ac.ageS, this.mslOffset, null), key = this.keyFor(ac, false);
     const bb = this.bb.add({ id: ac.hex, image: iconUrl(iconFor(ac.cls)), scale: 0.5 * sizeFor(ac.cls), position: Cesium.Cartesian3.fromDegrees(p.lon, p.lat, h),
       scaleByDistance: new Cesium.NearFarScalar(2000, 1.4, 120000, 0.6), disableDepthTestDistance: this.noDepth, show: false });
-    const lb = this.lb.add({ id: ac.hex, position: Cesium.Cartesian3.fromDegrees(p.lon, p.lat, h), text: '', font: '12px system-ui', fillColor: LABEL_FILL, outlineColor: Cesium.Color.BLACK, outlineWidth: 3,
+    const lb = this.lb.add({ id: ac.hex, position: Cesium.Cartesian3.fromDegrees(p.lon, p.lat, h), text: '', font: '24px system-ui', scale: 0.5, fillColor: LABEL_FILL, outlineColor: Cesium.Color.BLACK, outlineWidth: 6,
       style: Cesium.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new Cesium.Cartesian2(0, -30), verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
       distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 70000), disableDepthTestDistance: this.noDepth, show: false });
-    this.tracks.set(ac.hex, { ac, fetchedAt: now, missed: 0, visible: false, lat: p.lat, lon: p.lon, hM: h, track: ac.trackDeg ?? 0, dLat: 0, dLon: 0, dH: 0, bb, lb, iconKey: key });
+    const el = document.createElement('div'); el.className = 'tl'; el.style.display = 'none'; this.dom.appendChild(el);
+    this.tracks.set(ac.hex, { ac, fetchedAt: now, missed: 0, visible: false, lat: p.lat, lon: p.lon, hM: h, track: ac.trackDeg ?? 0, dLat: 0, dLon: 0, dH: 0, bb, lb, iconKey: key, el });
   }
 
   private remove(hex: string, t: Track) {
-    this.bb.remove(t.bb); this.lb.remove(t.lb); this.tracks.delete(hex);
+    this.bb.remove(t.bb); this.lb.remove(t.lb); t.el.remove(); this.tracks.delete(hex);
     if (this.following === hex) this.stopFollow();
     if (this.selected === hex) this.selected = null;
   }
@@ -145,7 +152,9 @@ export class Traffic {
       const elapsed = t.ac.ageS + (now - t.fetchedAt) / 1000;
       if (elapsed > DROP_AFTER_S && hex !== this.anchor) { this.remove(hex, t); continue; }
       const show = (this.enabled || hex === this.anchor) && t.visible && !this.hidden.has(hex);
-      t.bb.show = show; t.lb.show = show && t.lb.text !== '';
+      const html = this.noDepth !== 0; // HTML labels everywhere except the cockpit
+      t.bb.show = show; t.lb.show = show && t.lb.text !== '' && !html;
+      if (!show || !html) t.el.style.display = 'none';
       let ground: number | null = null;
       if (t.ac.onGround) { this.carto.longitude = Cesium.Math.toRadians(t.lon); this.carto.latitude = Cesium.Math.toRadians(t.lat); ground = scene.globe.getHeight(this.carto) ?? null; }
       const p = predict(t.ac, elapsed, this.limit(hex)), h = heightOf(t.ac, elapsed, this.mslOffset, ground);
@@ -161,13 +170,19 @@ export class Traffic {
       // The icon points along the aircraft's motion as seen on the screen (project a point 300 m ahead).
       const [aLat, aLon] = destination(t.lat, t.lon, t.track, 300);
       const s0 = Cesium.SceneTransforms.worldToWindowCoordinates(scene, pos), s1 = Cesium.SceneTransforms.worldToWindowCoordinates(scene, Cesium.Cartesian3.fromDegrees(aLon, aLat, t.hM));
+      if (html) {
+        // Label 30 px above the icon, only within 70 km and in front of the camera (the Cesium label's own limits).
+        const cam = scene.camera, near = Cesium.Cartesian3.distance(pos, cam.positionWC) < 70000 && Cesium.Cartesian3.dot(Cesium.Cartesian3.subtract(pos, cam.positionWC, this.tmp), cam.directionWC) > 0;
+        if (s0 && near && t.lb.text !== '') { t.el.style.display = 'block'; t.el.style.transform = `translate(${Math.round(s0.x)}px, ${Math.round(s0.y - 30)}px) translate(-50%, -100%)`; }
+        else t.el.style.display = 'none';
+      }
       if (s0 && s1 && (Math.abs(s1.x - s0.x) + Math.abs(s1.y - s0.y) > 0.5)) t.bb.rotation = -Math.atan2(s1.x - s0.x, -(s1.y - s0.y));
       const key = this.keyFor(t.ac, hex === this.following);
       if (key !== t.iconKey) { t.bb.image = iconUrl(iconFor(t.ac.cls), hex === this.following ? 'blue' : 'white'); t.iconKey = key; }
       t.bb.scale = 0.5 * sizeFor(t.ac.cls) * (hex === this.selected ? 1.3 : 1);
       if (updateText) {
         const altFt = Math.max(0, Math.round((t.ac.onGround ? 0 : (t.ac.altBaroM ?? h)) * M_TO_FT / 100) * 100);
-        t.lb.text = `${t.ac.callsign || t.ac.hex.toUpperCase()}\n${t.ac.onGround ? 'ground' : altFt.toLocaleString('en-US') + ' ft'}${elapsed > 30 ? `  ${Math.round(elapsed)} s old` : ''}`;
+        t.el.textContent = t.lb.text = `${t.ac.callsign || t.ac.hex.toUpperCase()}\n${t.ac.onGround ? 'ground' : altFt.toLocaleString('en-US') + ' ft'}${elapsed > 30 ? `  ${Math.round(elapsed)} s old` : ''}`;
       }
     }
   }

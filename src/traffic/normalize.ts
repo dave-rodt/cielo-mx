@@ -18,7 +18,7 @@ export interface Aircraft {
   gsMs: number | null; trackDeg: number | null; vsMs: number | null;
   onGround: boolean; cls: SizeClass;
   ageS: number;            // seconds between the position report and the moment the server answered
-  source: 'opensky' | 'adsb.lol';
+  source: 'opensky' | 'adsb.lol' | 'estimate';
 }
 export interface TrafficReply { source: Aircraft['source']; serverTime: number; remaining: number | null; aircraft: Aircraft[] }
 

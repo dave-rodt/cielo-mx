@@ -21,7 +21,7 @@ import { dynRes } from './globe/globe';
 import { sound } from './audio/sound';
 import { look } from './ui/look';
 import { Alongside, type Slot } from './alongside/alongside';
-import { callsignsFor, parseSeat, parseShareLink, shareLinkFor } from './alongside/link';
+import { callsignsFor, parseSeat, parseShareLink, shareLinkFor, parseTakeoff } from './alongside/link';
 import { addLog, renderLog } from './ui/logbook';
 import { renderBindings } from './ui/settings';
 import { Menu } from './ui/menu';
@@ -126,7 +126,7 @@ function start() {
   // HUD lines: destination (bearing, distance, time) and what you are flying over.
   sim.hudExtra = () => {
     const m = sim.model, lat = m.lat * D, lon = m.lon * D, out: string[] = [];
-    if (along.state === 'flying') out.push(along.status.split('\n').slice(0, 1).join(''));
+    if (along.state === 'flying') out.push(along.status.split('\n')[0] + (along.estimated ? '  ESTIMATED position' : ''));
     const dest = AIRPORTS.find(a => a.icao === destSel.value);
     if (dest) {
       const km = distanceKm(lat, lon, dest.lat, dest.lon), gs = m.out.groundSpeed;
@@ -251,7 +251,7 @@ function start() {
 
   // Fly Alongside.
   const along = new Alongside(viewer, traffic, sim);
-  const alFlight = $<HTMLInputElement>('alFlight'), alSeat = $<HTMLInputElement>('alSeat'), alSlot = $<HTMLSelectElement>('alSlot'), alHold = $<HTMLInputElement>('alHold');
+  const alFlight = $<HTMLInputElement>('alFlight'), alSeat = $<HTMLInputElement>('alSeat'), alSlot = $<HTMLSelectElement>('alSlot'), alHold = $<HTMLInputElement>('alHold'), alTakeoff = $<HTMLInputElement>('alTakeoff');
   const windowFrame = $('windowFrame');
   const renderAlong = () => {
     $('alStatus').textContent = along.status;
@@ -271,7 +271,7 @@ function start() {
     sound.unlock(); along.logged = false;
     if (!sim.cfg.autopilot) sim.say('Tip: formation hold needs a jet; the A320neo keeps up best at cruise', 8);
     along.slot = alSlot.value as Slot; along.hold = alHold.checked;
-    void along.start(callsigns, parseSeat(seatText), known);
+    void along.start(callsigns, parseSeat(seatText), known, parseTakeoff(alTakeoff.value));
     showTab('along');
   };
   $('alStart').onclick = () => {
@@ -280,6 +280,11 @@ function start() {
     if (alSeat.value && !parseSeat(alSeat.value)) { $('alStatus').textContent = 'Seat looks like 23A (rows 1-99, letters A-F).'; return; }
     startAlong(cs, alSeat.value);
   };
+  // Link to the flight's public FlightAware page, opened by the person (FlightAware's terms allow only human browsing, no automated
+  // reads: https://www.flightaware.com/about/termsofuse). They read the departure time there and type it in.
+  const alFa = $<HTMLAnchorElement>('alFa');
+  const faLink = () => { const cs = callsignsFor(alFlight.value); alFa.hidden = !cs; if (cs) alFa.href = `https://www.flightaware.com/live/flight/${cs[0]}`; };
+  alFlight.addEventListener('input', faLink);
   $('alStop').onclick = () => along.stop();
   alSlot.onchange = () => { along.setSlot(alSlot.value as Slot); alSlot.blur(); };
   alHold.onchange = () => along.setHold(alHold.checked);
@@ -296,7 +301,7 @@ function start() {
   $('lnMake').onclick = async () => {
     const cs = callsignsFor($<HTMLInputElement>('lnFlight').value), seat = $<HTMLInputElement>('lnSeat').value.trim();
     if (!cs) { $('lnOut').textContent = 'Type your flight number, e.g. Y4 1234.'; return; }
-    const url = shareLinkFor(location.href, $<HTMLInputElement>('lnFlight').value, parseSeat(seat) ? seat : '');
+    const url = shareLinkFor(location.href, $<HTMLInputElement>('lnFlight').value, parseSeat(seat) ? seat : '', $<HTMLInputElement>('lnTakeoff').value);
     try { await navigator.clipboard.writeText(url); $('lnOut').textContent = 'Copied:\n' + url; } catch { $('lnOut').textContent = url; }
   };
   $('tfcAlong').onclick = () => { const h = traffic.selected; const t = h ? traffic.get(h) : null; if (!t?.ac.callsign) return; traffic.stopFollow(); alFlight.value = t.ac.callsign; startAlong([t.ac.callsign], alSeat.value, t.ac); };
@@ -308,7 +313,7 @@ function start() {
   });
   controls.actions.exit = () => menu.escape();
   // Opened from a share link: fill the form and start (no home screen). Otherwise the home screen.
-  if (link) { alFlight.value = link.typed; alSeat.value = link.seat ? `${link.seat.row}${link.seat.letter}` : ''; startAlong(link.callsigns, alSeat.value); }
+  if (link) { alFlight.value = link.typed; alTakeoff.value = link.takeoff; faLink(); alSeat.value = link.seat ? `${link.seat.row}${link.seat.letter}` : ''; startAlong(link.callsigns, alSeat.value); }
   else menu.goHome();
 
   startStats($('stats'), viewer.scene, () => {

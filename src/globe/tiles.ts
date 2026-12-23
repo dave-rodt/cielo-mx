@@ -20,7 +20,52 @@ void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
 const look = { invVis: 0, fog: new Cesium.Cartesian3(0.8, 0.82, 0.85), day: 1 };
 export function setTileLook(invVis: number, fog: Cesium.Cartesian3, day: number) {
   look.invVis = invVis; look.fog = fog; look.day = day;
-  if (fogShader) { fogShader.setUniform('u_invVis', invVis); fogShader.setUniform('u_fog', fog); fogShader.setUniform('u_day', day); }
+  for (const sh of [fogShader, bldShader]) if (sh) { sh.setUniform('u_invVis', invVis); sh.setUniform('u_fog', fog); sh.setUniform('u_day', day); }
+}
+const lookUniforms = () => ({ u_invVis: { type: Cesium.UniformType.FLOAT, value: look.invVis }, u_fog: { type: Cesium.UniformType.VEC3, value: look.fog }, u_day: { type: Cesium.UniformType.FLOAT, value: look.day } });
+
+// Cesium OSM Buildings (ion asset 96188, OpenStreetMap footprints extruded to their height; ODbL): 3D buildings on Medium, and on High
+// when the Google tiles are off or failed. Docs: https://cesium.com/learn/cesiumjs/ref-doc/global.html#createOsmBuildingsAsync
+// They sit on World Terrain. They are not physics ground (the aircraft passes through them); only the Google tiles are.
+// Colors: the building's own OSM colour tag when set, else warm stucco tones picked from the OSM id (taste values, Mexican towns),
+// light concrete for tall towers, gray for sheds and hangars. REPLACE blend puts the style color in the material before our shader,
+// so the shader's daylight and fog apply on top of it (Cesium ModelFS.glsl: materialStage, customShaderStage, lightingStage, cpuStylingStage).
+// Shading is unlit plus our own sun term, so the buildings fog and darken like the globe material (effects.ts setFog).
+const BLD_FS = `
+void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
+  float s = length(fsInput.attributes.positionEC) * u_invVis;
+  float sun = max(dot(normalize(fsInput.attributes.normalEC), czm_lightDirectionEC), 0.0);
+  vec3 c = material.diffuse * u_day * (0.6 + 0.5 * sun);
+  material.diffuse = mix(c, u_fog, clamp(1.0 - exp(-3.912 * s * s), 0.0, 1.0));
+}`;
+const BLD_STYLE = new Cesium.Cesium3DTileStyle({ color: { conditions: [
+  ["Boolean(${feature['cesium#color']})", "color(${feature['cesium#color']})"],
+  ["${feature['cesium#estimatedHeight']} >= 30", "color('#dcd8d0')"],
+  ["${feature['building']} === 'industrial' || ${feature['building']} === 'warehouse' || ${feature['building']} === 'hangar' || ${feature['building']} === 'roof'", "color('#b9bcbf')"],
+  ["${feature['elementId']} % 5 === 0", "color('#e9c9a4')"],
+  ["${feature['elementId']} % 5 === 1", "color('#efe3cc')"],
+  ["${feature['elementId']} % 5 === 2", "color('#dca88a')"],
+  ["${feature['elementId']} % 5 === 3", "color('#f3eee4')"],
+  ['true', "color('#e2d2b8')"],
+] } });
+let bld: Cesium.Cesium3DTileset | null = null, bldShader: Cesium.CustomShader | null = null, bldWanted = false, bldLoading = false, bldFailed = false;
+export async function setOsmBuildings(viewer: Cesium.Viewer, on: boolean) {
+  bldWanted = on;
+  const show = on && !(wanted && !failed); // the Google tiles carry their own buildings
+  if (bld) { bld.show = show; return; }
+  if (!show || bldLoading || bldFailed) return;
+  bldLoading = true;
+  try {
+    bldShader = new Cesium.CustomShader({ uniforms: lookUniforms(), lightingModel: Cesium.LightingModel.UNLIT, fragmentShaderText: BLD_FS });
+    const t = await Cesium.createOsmBuildingsAsync({ style: BLD_STYLE });
+    t.maximumScreenSpaceError = 16; t.cacheBytes = 128 * 1024 * 1024; // Cesium defaults (16, 512 MB); smaller cache for the iPad
+    t.colorBlendMode = Cesium.Cesium3DTileColorBlendMode.REPLACE;
+    t.customShader = bldShader;
+    t.shadows = Cesium.ShadowMode.DISABLED;
+    bld = viewer.scene.primitives.add(t);
+    bld.show = bldWanted && !(wanted && !failed);
+  } catch { bldFailed = true; } // offline or no access: flat imagery only. ponytail: no retry until reload
+  bldLoading = false;
 }
 
 export async function setGoogleTiles(viewer: Cesium.Viewer, on: boolean) {
@@ -29,10 +74,7 @@ export async function setGoogleTiles(viewer: Cesium.Viewer, on: boolean) {
   if (!on || loading || failed) return;
   loading = true;
   try {
-    fogShader = new Cesium.CustomShader({
-      uniforms: { u_invVis: { type: Cesium.UniformType.FLOAT, value: look.invVis }, u_fog: { type: Cesium.UniformType.VEC3, value: look.fog }, u_day: { type: Cesium.UniformType.FLOAT, value: look.day } },
-      fragmentShaderText: FOG_FS,
-    });
+    fogShader = new Cesium.CustomShader({ uniforms: lookUniforms(), fragmentShaderText: FOG_FS });
     const t = await Cesium.createGooglePhotorealistic3DTileset({}, { cacheBytes: 256 * 1024 * 1024, maximumCacheOverflowBytes: 128 * 1024 * 1024, maximumScreenSpaceError: 8 });
     t.customShader = fogShader;
     // Receive shadows only. With the default (cast and receive) the tiles shadow themselves: rings of dark dots (shadow acne) on the runway.
@@ -41,12 +83,13 @@ export async function setGoogleTiles(viewer: Cesium.Viewer, on: boolean) {
     t.tileFailed.addEventListener(() => fail(viewer));
     t.allTilesLoaded.addEventListener(() => { if (wanted && !failed && !tilesOn) { tilesOn = true; viewer.scene.globe.show = false; } });
     tileset = viewer.scene.primitives.add(t); tileset.show = wanted;
-  } catch { failed = true; } // ponytail: no retry until the page reloads
+  } catch { failed = true; void setOsmBuildings(viewer, bldWanted); } // ponytail: no retry until the page reloads
   loading = false;
 }
 function fail(viewer: Cesium.Viewer) {
   if (failed) return; failed = true; tilesOn = false;
   viewer.scene.globe.show = true; if (tileset) tileset.show = false;
+  void setOsmBuildings(viewer, bldWanted);
 }
 
 // Ground height under a point: the tile surface (buildings and trees count as ground), else the terrain. scene.sampleHeight draws a small

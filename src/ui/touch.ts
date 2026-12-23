@@ -8,6 +8,7 @@ export function mountTouchUI(root: HTMLElement, controls: Controls, apOn: () => 
   root.innerHTML = `
     <div id="thr" class="${coarse ? '' : 'off'}"><div id="thrFill"></div><span>THR</span></div>
     <div id="stick" class="${coarse ? '' : 'off'}"><div id="knob"></div></div>
+    <div id="side"></div>
     <div id="bottom"><div id="apBtns" hidden></div><div id="btns"></div></div>
     <div id="tiltMsg"></div>`;
   const $ = (id: string) => root.querySelector('#' + id) as HTMLElement;
@@ -34,7 +35,7 @@ export function mountTouchUI(root: HTMLElement, controls: Controls, apOn: () => 
 
   // Buttons, in panel groups. Each has a name, the key in small type, and a lamp (data-lamp) that lights while it is on.
   const btns = $('btns');
-  const group = (name: string) => { const g = document.createElement('div'); g.className = 'grp'; g.dataset.name = name; btns.appendChild(g); return g; };
+  const group = (name: string, parent: HTMLElement = btns) => { const g = document.createElement('div'); g.className = 'grp'; g.dataset.name = name; parent.appendChild(g); return g; };
   const add = (label: string, key: string, fn: () => void, box: HTMLElement, lamp = '') => {
     const b = document.createElement('button'); b.innerHTML = `${label}${key ? `<small>${key}</small>` : ''}`; if (lamp) b.dataset.lamp = lamp;
     b.onclick = () => { fn(); b.blur(); }; box.appendChild(b); return b;
@@ -54,10 +55,11 @@ export function mountTouchUI(root: HTMLElement, controls: Controls, apOn: () => 
   brake.onpointerup = brake.onpointerleave = brake.onpointercancel = () => { controls.setBrake(false); brake.classList.remove('lit'); };
   const sy = group('systems');
   act('AP', 'Z', 'ap', sy, 'ap'); act('Camera', 'C', 'camera', sy); act('Trim', 'T', 'trim', sy); act('Sound', 'M', 'mute', sy, 'sound');
-  const sm = group('sim');
+  // Pause, Restart, Free cam and Tilt sit in a column on the right edge, above the stick, so they stay off the aircraft.
+  const sm = group('sim', $('side'));
   act('Pause', 'P', 'pause', sm); act('Restart', 'R', 'restart', sm); act('Free cam', 'Esc', 'exit', sm);
   // Tilt-to-steer is untested, so its buttons fold behind one button.
-  const tg = group('tilt'), msg = $('tiltMsg'); let tiltOpen = false;
+  const tg = group('tilt', $('side')), msg = $('tiltMsg'); let tiltOpen = false;
   const more = add('Tilt', '', () => { tiltOpen = !tiltOpen; tg.classList.toggle('open', tiltOpen); }, sm);
   more.classList.add('minor');
   const tilt = add('Tilt: off', '', async () => {
