@@ -422,8 +422,6 @@ Simplifications (known): no fuel burn, no wind or turbulence (Phase 3), flat gro
 - The automatic resolution used the average frame time, so loading hitches took a fast Mac on Medium down to 720x450. It now uses the median frame.
 - Haze on the Google tiles and OSM buildings was mixed in linear light and looked several times too thick. It now matches the globe.
 - Sky: no green band at the horizon. Clouds: no hard-edged holes.
-- City lights: 30% strength at most. At full strength they covered big cities with a flat gray slab.
-- Known limits: the sky goes black right at sunset instead of fading through twilight (Cesium's sky), and cities have no single street lights at night.
 - Performance test: Settings, "Test this device" (about 1 minute). It flies the same approach on each preset with no frame cap, shows the results and offers the best preset. Settings are put back at the end.
 - A320 cockpit: live flight, navigation, engine and systems displays (`src/globe/glass.ts`). They show only what the simulator models.
 - ILS (L key or the ILS button): guidance to the runway ahead, within 25 NM and 35 degrees. ESTIMATED: OurAirports has no ILS data, so every runway gets a straight 3 degree path. The A320 lands and brakes by itself, the C172's autopilot hands over at 200 ft, the P-51D shows only the needles. The pilot still sets gear and flaps.
@@ -438,3 +436,24 @@ Simplifications (known): no fuel burn, no wind or turbulence (Phase 3), flat gro
 2. Free Flight, A320, Mazatlán, 5 NM final. Press L (iPad: ILS). It lands by itself. Listen for the tower.
 3. Press C for the cockpit: the screens move with the aircraft.
 4. Take off again from the runway: the tower clears you for takeoff.
+
+## iPad game look, twilight and night, world airports (2026-12-23, built)
+- iPad flight screen: one row of icon buttons (Gear, Flaps, Brake, AP, ILS, Camera), new throttle and stick, only the main readouts (Settings, "Show all flight data" brings back the rest). Pause and Restart are in the menu button. Tilt steering is in Settings.
+- Settings, Logbook and Fly Alongside are finished sheets: switches, sections, close button. The key list shows only with a mouse. The logbook shows totals and scores.
+- Landing card with stars, score and touchdown data, shown when the plane has slowed to about 30 kt. Crash card with "Fly again".
+- Home screen: a picture taken in the game, shown at once while the app loads. The globe behind it draws 4 frames a second to save battery. The pictures hold only our own sky, clouds and aircraft, no map imagery (licenses).
+- Twilight: our own sky dome from sunset until the sun is 12 degrees down (`src/weather/effects.ts`).
+- Night on Medium: street lamps drawn from NASA Black Marble (`src/globe/nightlights.ts`). How many lamps follows the real picture, their exact places are made up. Lit windows on the 3D buildings, also made up. High uses Google's tiles, which get neither.
+- Fixed on High: the plain globe showed through Google's tiles as dark patches until every tile had loaded.
+- Airports: every large airport in the world with a paved runway of 1,800 m or more, plus Mexico's medium ones. The build script leaves out runways with wrong coordinates.
+- Flight setup has a country list and a Suggested list: Mazatlán and Mexico first, then airports picked for live tracking and Google 3D scenery.
+- Live tracking, sampled from adsb.lol on 2026-12-23 about 19:45 UTC, aircraft within 40 NM: Mazatlán 0, Cancún 0, Guadalajara 2, Mexico City 20, Tijuana 101, Los Angeles 197. Mazatlán and Cancún were 0 in two samples a few minutes apart. Weak coverage there can stop Fly Alongside from finding a flight.
+- Checked in headless Chrome: full autolands at Mazatlán and Los Angeles, all screens in iPad landscape, home, setup and flight in portrait, cockpit and pause with a mouse.
+- Not checked: a real iPad (frame rate, touch feel, sound), the slow PC.
+
+### Test steps (iPad, then Mac)
+1. Open the site, close and reopen it once so the new version loads. The sunset picture shows at once.
+2. Free Flight, Mazatlán, "5 NM final", Golden hour. Tap ILS. It lands by itself and the landing card appears.
+3. Same flight at Night over Mexico City: street lamps and lit windows.
+4. Free Flight, country United States, Los Angeles: fly among live traffic.
+5. Settings, "Test this device", and note the three lines.

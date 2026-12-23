@@ -14,12 +14,12 @@ export class Map2D {
 
   constructor(private el: HTMLElement, private traffic: Traffic, private getMe: () => Me | null, private getCenter: () => [number, number]) {
     this.map = L.map(el, { zoomControl: true, attributionControl: true, zoomSnap: 0.5, minZoom: 4, maxZoom: 12 }).setView([19.4, -99.1], 8);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 12, keepBuffer: 1, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors' }).addTo(this.map);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 12, keepBuffer: 1, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · Traffic: <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (<a href="https://opendatacommons.org/licenses/odbl/1.0/" target="_blank" rel="noopener">ODbL</a>)' }).addTo(this.map);
     this.map.attributionControl.setPrefix(false); // keep only the OpenStreetMap credit
     this.trail = L.polyline([], { color: '#ffd166', weight: 2.5, opacity: 0.85 }).addTo(this.map);
     this.meMarker = L.marker([19.4, -99.1], { icon: this.iconFor('me', 'gold', 30), keyboard: false, interactive: false, zIndexOffset: 1000 }).addTo(this.map);
     this.map.on('dragstart', () => { this.auto = false; });
-    const Recenter = L.Control.extend({ onAdd: () => { const b = L.DomUtil.create('button', 'recenter'); b.textContent = 'Center'; b.onclick = (e) => { e.stopPropagation(); this.auto = true; }; return b; } });
+    const Recenter = L.Control.extend({ onAdd: () => { const b = L.DomUtil.create('button', 'recenter'); b.textContent = '⌖'; b.title = 'Center on the aircraft'; b.setAttribute('aria-label', b.title); b.onclick = (e) => { e.stopPropagation(); this.auto = true; }; return b; } });
     new Recenter({ position: 'bottomleft' }).addTo(this.map);
     this.timer = window.setInterval(() => this.update(), 250); // 4 updates a second is smooth enough for a small map
   }

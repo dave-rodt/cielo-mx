@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { bearingDeg, destination } from '../src/globe/geo';
-import { AIRPORTS, REQUIRED } from '../src/data/airports';
+import { bearingDeg, destination, distanceKm } from '../src/globe/geo';
+import { AIRPORTS, REQUIRED, SUGGESTED, countryName } from '../src/data/airports';
 
 describe('geo', () => {
   it('bearing north/east', () => {
@@ -23,6 +23,18 @@ describe('airport data', () => {
   });
   it('MMMX and MMTO are above 2,200 m', () => {
     for (const c of ['MMMX', 'MMTO']) expect(AIRPORTS.find(x => x.icao === c)!.elevM).toBeGreaterThan(2200);
+  });
+  it('covers the world with usable runways, and every suggested airport exists, Mazatlán first', () => {
+    expect(new Set(AIRPORTS.map(a => a.country)).size).toBeGreaterThan(150);
+    for (const c of Object.keys(SUGGESTED)) expect(AIRPORTS.some(a => a.icao === c), c).toBe(true);
+    expect(Object.keys(SUGGESTED)[0]).toBe('MMMZ'); expect(countryName('MX')).toBe('Mexico');
+    const bad: string[] = [];
+    for (const a of AIRPORTS) for (const r of a.runways) {
+      // The two thresholds must be about one runway length apart, near the airport: wrong coordinates would start a flight in a field.
+      const [p, q] = r.ends, d = distanceKm(p.lat, p.lon, q.lat, q.lon) * 1000;
+      if (Math.abs(d - r.lengthM) > Math.max(400, r.lengthM * 0.25) || distanceKm(a.lat, a.lon, p.lat, p.lon) > 12 || !Number.isFinite(a.elevM)) bad.push(`${a.icao} ${p.id} ${Math.round(d)}/${r.lengthM}`);
+    }
+    expect(bad).toEqual([]);
   });
 });
 

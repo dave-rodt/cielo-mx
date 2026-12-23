@@ -1,7 +1,7 @@
 {
   "name": "Cielo MX",
   "short_name": "Cielo MX",
-  "description": "Browser flight simulator over Mexico, with live weather and traffic.",
+  "description": "Browser flight simulator over Mexico and the world, with live weather and traffic.",
   "start_url": ".",
   "scope": ".",
   "display": "fullscreen",

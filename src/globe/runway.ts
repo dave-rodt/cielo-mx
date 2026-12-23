@@ -6,7 +6,7 @@ import { mulberry32 } from '../weather/turbulence';
 
 // Runway surface, painted markings and PAPI lights for the selected airport.
 // GENERIC, not surveyed: OurAirports gives only the runway ends, width and displaced thresholds, so every runway gets
-// ICAO-style markings and a PAPI on the left at 300 m, whatever the real airport has. The PAPI label says "generic".
+// ICAO-style markings and a PAPI on the left at 300 m, whatever the real airport has.
 // Sources: threshold stripe count by width (4/6/8/12/16 for 18/23/30/45/60 m) from ICAO Annex 14 Vol I 5.2.4 as quoted in
 // UK CAA RA3514 (https://assets.publishing.service.gov.uk/media/6062ccff8fa8f55b7245c423/RA3514_Issue_3.pdf); stripe length
 // 30 m. Other sizes are APPROXIMATE (designation 18 m high, centerline 30 m dashes with 20 m gaps, aiming point and touchdown
@@ -245,14 +245,9 @@ export class RunwayView {
             scaleByDistance: new Cesium.NearFarScalar(200, 2, 8000, 0.8) }) });
       }
       r.ends.forEach((e, i) => {
-        const [lat, lon] = f.toDeg(i === 0 ? [e.displacedM + PAPI_DIST_M, -(W / 2 + 28)] : [f.lengthM - e.displacedM - PAPI_DIST_M, W / 2 + 28]);
-        this.labels.add({ position: Cesium.Cartesian3.fromDegrees(lon, lat, (e.elevM ?? a.elevM) + 6), text: 'PAPI 3° (generic)', font: '24px system-ui', scale: 0.5,
-          fillColor: LABEL_FILL, outlineColor: Cesium.Color.BLACK, outlineWidth: 6, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-          heightReference: Cesium.HeightReference.CLAMP_TO_GROUND, verticalOrigin: Cesium.VerticalOrigin.BOTTOM, pixelOffset: new Cesium.Cartesian2(0, -8),
-          distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 1500), disableDepthTestDistance: Number.POSITIVE_INFINITY });
         this.labels.add({ position: Cesium.Cartesian3.fromDegrees(e.lon, e.lat, (e.elevM ?? a.elevM) + 8), text: e.id, font: 'bold 32px system-ui', scale: 0.5,
           fillColor: LABEL_FILL, outlineColor: Cesium.Color.BLACK, outlineWidth: 6, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-          heightReference: Cesium.HeightReference.CLAMP_TO_GROUND, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 20_000),
+          heightReference: Cesium.HeightReference.CLAMP_TO_GROUND, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(500, 20_000),
           disableDepthTestDistance: Number.POSITIVE_INFINITY });
       });
     }

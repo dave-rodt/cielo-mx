@@ -3,6 +3,7 @@ import { AIRPORTS, type Airport, type Runway, type RunwayEnd } from '../data/air
 import { PRESETS, renderScale, type PresetName } from '../core/presets';
 import { bearingDeg, destination } from './geo';
 import { RunwayView } from './runway';
+import { nightLights } from './nightlights';
 import { setGoogleTiles, setOsmBuildings, tilesReady, tilesIdle, groundAt, seedGround } from './tiles';
 
 const NM = 1852;
@@ -19,6 +20,7 @@ export function createViewer(container: string): Cesium.Viewer {
   terrain.readyEvent.addEventListener(() => { terrainState = 'ready'; });
   terrain.errorEvent.addEventListener(() => { terrainState = 'failed'; });
   const imagery = Cesium.ImageryLayer.fromWorldImagery({}); // satellite imagery via ion
+  baseLayer = imagery;
   const viewer = new Cesium.Viewer(container, {
     terrain, baseLayer: imagery,
     baseLayerPicker: false, geocoder: false, homeButton: false, sceneModePicker: false, navigationHelpButton: false,
@@ -35,7 +37,7 @@ export function createViewer(container: string): Cesium.Viewer {
   if (sky) { sky.atmosphereRayleighCoefficient = new Cesium.Cartesian3(5.5e-6, 11e-6, 22.4e-6); sky.atmosphereMieCoefficient = new Cesium.Cartesian3(12e-6, 12e-6, 12e-6); }
   // An imagery layer that fails to load (offline, no access) never becomes ready, and Cesium then draws no globe tiles at all
   // (seen headless, Cesium 1.148): remove it. Without imagery the globe shows its base color, a dull green-brown reads as ground.
-  imagery.errorEvent.addEventListener(() => { viewer.imageryLayers.remove(imagery); viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#4a5440'); });
+  imagery.errorEvent.addEventListener(() => { viewer.imageryLayers.remove(imagery); baseLayer = null; viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#4a5440'); });
   // Mexico overview.
   viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(-101.5, 23.5, 3_500_000) });
   addAirportLabels(viewer);
@@ -46,7 +48,7 @@ export function createViewer(container: string): Cesium.Viewer {
 // can miss a refresh and wait for the next (a 50 ms frame). This loop draws on the first refresh that comes at least
 // (1/cap - 4 ms) after the last drawn frame: 30 fps is every 2nd refresh at 60 Hz and every 4th at 120 Hz.
 let fpsCap = 0;
-export const frameCap = { on: true }; // off during the performance test
+export const frameCap = { on: true, idle: false }; // off during the performance test; idle: the home picture covers the globe, so draw 4 frames a second (saves battery)
 // Raised before each frame, before Cesium's clock tick. Code that moves things the camera follows must run here: Cesium points
 // the orbit and tracked-entity cameras during the clock tick (CesiumWidget._onTick), before scene.preUpdate, so moving the
 // aircraft in preUpdate left those cameras aiming at last frame's position.
@@ -73,10 +75,11 @@ function startRenderLoop(viewer: Cesium.Viewer) {
   let last = -1e9, winStart = 0, gaps: number[] = [];
   const loop = (t: number) => {
     if (viewer.isDestroyed()) return;
-    if (!fpsCap || !frameCap.on || t - last >= 1000 / fpsCap - 4) {
+    const cap = frameCap.idle ? 4 : fpsCap;
+    if (!cap || !frameCap.on || t - last >= 1000 / cap - 4) {
       // Median frame interval over 2 s windows (hidden tabs pause requestAnimationFrame, so skip windows longer than 4 s).
       gaps.push(t - last);
-      if (t - winStart >= 2000) { if (t - winStart < 4000) adjustResolution(viewer, gaps.sort((a, b) => a - b)[gaps.length >> 1], t); winStart = t; gaps = []; }
+      if (t - winStart >= 2000) { if (t - winStart < 4000 && !frameCap.idle) adjustResolution(viewer, gaps.sort((a, b) => a - b)[gaps.length >> 1], t); winStart = t; gaps = []; }
       last = t;
       try { beforeFrame.raiseEvent(); viewer.resize(); viewer.render(); }
       catch (e) { viewer.cesiumWidget.showErrorPanel('An error occurred while rendering. Rendering has stopped.', undefined, String((e as Error)?.stack ?? e)); return; }
@@ -96,7 +99,7 @@ function startRenderLoop(viewer: Cesium.Viewer) {
 let nightLayer: Cesium.ImageryLayer | null = null, nightFailed = false;
 function setCityLights(viewer: Cesium.Viewer, on: boolean) {
   if (on && !nightLayer && !nightFailed) {
-    const l = nightLayer = Cesium.ImageryLayer.fromProviderAsync(Cesium.IonImageryProvider.fromAssetId(3812), { alpha: nightAlpha, brightness: 3 });
+    const l = nightLayer = Cesium.ImageryLayer.fromProviderAsync(nightLights(3812), { alpha: nightAlpha, brightness: 3 });
     // Offline or no access: no city lights. A failed layer must go, or the globe stops drawing (see createViewer).
     l.errorEvent.addEventListener(() => { viewer.imageryLayers.remove(l); nightLayer = null; nightFailed = true; });
     viewer.imageryLayers.add(l);
@@ -105,11 +108,11 @@ function setCityLights(viewer: Cesium.Viewer, on: boolean) {
 }
 // Lights fade in from sun +2 degrees to -4 degrees (taste values, around sunset). ponytail: one alpha for the whole layer, from the
 // sun at the aircraft, so the night side is not lit separately when the whole Earth is in view; a per-pixel fade needs a custom shader.
-let nightAlpha = 0;
+let nightAlpha = 0, baseLayer: Cesium.ImageryLayer | null = null;
 export function setCityLightsSun(sunElevDeg: number) {
-  // At most 30%: the picture has one dot per 500 m, so at full strength a big city became a flat gray slab over its streets.
-  nightAlpha = 0.3 * Math.min(1, Math.max(0, (2 - sunElevDeg) / 6));
+  nightAlpha = Math.min(1, Math.max(0, (2 - sunElevDeg) / 6));
   if (nightLayer) nightLayer.alpha = nightAlpha;
+  if (baseLayer) baseLayer.brightness = 1 - 0.6 * nightAlpha; // Cesium keeps the night side at 30%, too bright beside the lamps
 }
 
 // Sun glare (High only). Cesium's lens flare stage works only from space (its shader, Cesium issue #5932), so this is a small

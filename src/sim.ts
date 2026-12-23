@@ -296,8 +296,6 @@ export class Sim {
       this.fx?.touchdown(bodyFrame(m.lat, m.lon, m.h, m.q).matrix, performance.now() / 1000, clamp(m.out.groundSpeed / 60, 0.3, 1), clamp((this.sunElevDeg + 6) / 12, 0, 1));
       const e = eulerFromQ(m.q);
       const res = rateLanding({ lat: m.lat / D, lon: m.lon / D, trackDeg: (Math.atan2(m.vel[1], m.vel[0]) / D + 360) % 360, sinkMps: sink, bankDeg: e.phi / D }, AIRPORTS);
-      const where = res.runway ? `${res.runway.airport} ${res.runway.id}, ${res.runway.pastThresholdM} m past the threshold, ${Math.abs(res.runway.offCenterM)} m ${res.runway.offCenterM >= 0 ? 'right' : 'left'} of center` : 'off a runway';
-      this.say(`Landing: ${res.grade}, ${res.fpm} fpm, score ${res.score}/100 (${where})`, 12);
       this.onEvent({ kind: 'landing', result: res });
     }
   }

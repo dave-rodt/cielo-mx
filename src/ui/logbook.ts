@@ -15,11 +15,14 @@ export function addLog(e: LogEntry) {
 }
 
 export function renderLog(el: HTMLElement, pilot: string) {
-  const log = readLog();
-  const best = new Map<string, number>();
-  for (const e of log) if (e.score !== undefined) best.set(e.aircraft, Math.max(best.get(e.aircraft) ?? 0, e.score));
-  const head = `${pilot || 'Pilot'}'s logbook: ${log.length} entries\n` +
-    (best.size ? 'Best landings: ' + [...best].map(([a, s]) => `${a} ${s}`).join(', ') + '\n' : '');
-  el.textContent = head + '\n' + (log.length ? log.slice(0, 40).map(e =>
-    `${e.date}  ${e.aircraft}  ${e.from || '?'} → ${e.to || '?'}  ${e.minutes} min  ${e.maxAltFt.toLocaleString('en-US')} ft\n  ${e.result}`).join('\n') : 'No flights yet. Land somewhere!');
+  const log = readLog(), add = (to: HTMLElement, cls: string, text = '') => { const d = document.createElement('div'); d.className = cls; d.textContent = text; to.append(d); return d; };
+  el.textContent = '';
+  const best = Math.max(0, ...log.map(e => e.score ?? 0)), min = log.reduce((t, e) => t + e.minutes, 0), sum = add(el, 'lgSum');
+  for (const [k, v] of [['Pilot', pilot || 'Captain'], ['Flights', String(log.length)], ['Flight time', `${Math.floor(min / 60)} h ${min % 60} min`], ['Best landing', best ? `${best}/100` : 'None yet']]) { const c = add(sum, 'lgStat'); add(c, 'k', k); add(c, 'v', v); }
+  if (!log.length) { add(el, 'lgNone', 'No flights yet. Your landings will appear here.'); return; }
+  for (const e of log.slice(0, 40)) {
+    const row = add(el, 'lgRow'), sc = add(row, 'lgScore' + (e.score === undefined ? ' none' : e.score >= 80 ? ' good' : e.score >= 50 ? ' mid' : ' low'), e.score === undefined ? '–' : String(e.score)); sc.title = 'Landing score';
+    const t = add(row, 'lgText'); add(t, 'r', `${e.from || '?'} → ${e.to || '?'}`); add(t, 's', e.result);
+    const m = add(row, 'lgMeta'); add(m, 'r', e.aircraft); add(m, 's', `${e.date.slice(0, 10)} · ${e.minutes} min · ${e.maxAltFt.toLocaleString('en-US')} ft`);
+  }
 }

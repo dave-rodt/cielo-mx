@@ -24,27 +24,40 @@ const num = v => (v === '' ? null : Number(v));
 const [airports, runways] = await Promise.all([get('airports.csv'), get('runways.csv')]);
 const REQUIRED = ['MMMX','MMSM','MMUN','MMGL','MMMY','MMTJ','MMPR','MMSD','MMMD','MMTO','MMLO','MMOX'];
 
-const out = [];
+const byAirport = new Map(); for (const r of runways) { if (!byAirport.has(r.airport_ident)) byAirport.set(r.airport_ident, []); byAirport.get(r.airport_ident).push(r); }
+const round = v => Math.round(v * 1e6) / 1e6; // 0.1 m
+const metres = (p, q) => Math.hypot((q.lat - p.lat) * 111195, (q.lon - p.lon) * 111195 * Math.cos(p.lat * Math.PI / 180));
+const out = [], dropped = []; // dropped: airports with no usable runway
 for (const a of airports) {
-  if (a.iso_country !== 'MX' || !['large_airport', 'medium_airport'].includes(a.type)) continue;
-  const rw = runways.filter(r => r.airport_ident === a.ident && r.closed !== '1')
+  // Mexico: large and medium airports. Everywhere else: large airports only, with a paved runway of 1,800 m or more.
+  const mx = a.iso_country === 'MX';
+  if (a.type !== 'large_airport' && !(mx && a.type === 'medium_airport')) continue;
+  const rw = (byAirport.get(a.ident) ?? []).filter(r => r.closed !== '1')
+    .filter(r => mx || (num(r.length_ft) >= 5905 && num(r.width_ft) >= 66 && r.le_ident && r.he_ident && !/grass|turf|dirt|grav|sand|water/i.test(r.surface)))
     .filter(r => r.le_latitude_deg && r.le_longitude_deg && r.he_latitude_deg && r.he_longitude_deg)
     .map(r => ({
       lengthM: Math.round(num(r.length_ft) * 0.3048),
       widthM: Math.round(num(r.width_ft) * 0.3048),
       surface: r.surface,
       ends: [['le', 'he'], ['he', 'le']].map(([s]) => ({
-        id: r[`${s}_ident`], lat: num(r[`${s}_latitude_deg`]), lon: num(r[`${s}_longitude_deg`]),
+        id: r[`${s}_ident`], lat: round(num(r[`${s}_latitude_deg`])), lon: round(num(r[`${s}_longitude_deg`])),
         elevM: r[`${s}_elevation_ft`] === '' ? null : Math.round(num(r[`${s}_elevation_ft`]) * 0.3048),
         headingTrue: num(r[`${s}_heading_degT`]), displacedM: Math.round((num(r[`${s}_displaced_threshold_ft`]) || 0) * 0.3048),
       })),
     }));
-  if (!rw.length) continue;
-  out.push({ icao: a.ident, iata: a.iata_code, name: a.name, city: a.municipality, type: a.type,
-    lat: num(a.latitude_deg), lon: num(a.longitude_deg), elevM: Math.round(num(a.elevation_ft) * 0.3048), runways: rw });
+  // Some runways have thresholds in the wrong place (the distance between them does not match the length, or they are far from the airport).
+  // A flight would start in a field, so leave those runways out.
+  const good = rw.filter(r => {
+    const [p, q] = r.ends, d = metres(p, q);
+    return Math.abs(d - r.lengthM) <= Math.max(400, r.lengthM * 0.25) && metres(p, { lat: num(a.latitude_deg), lon: num(a.longitude_deg) }) < 12000;
+  });
+  if (!good.length || a.elevation_ft === '') { dropped.push(a.ident); continue; }
+  out.push({ icao: a.ident, iata: a.iata_code, name: a.name, city: a.municipality, country: a.iso_country, type: a.type,
+    lat: num(a.latitude_deg), lon: num(a.longitude_deg), elevM: Math.round(num(a.elevation_ft) * 0.3048), runways: good });
 }
 const missing = REQUIRED.filter(c => !out.find(a => a.icao === c));
 if (missing.length) throw new Error('Required airports missing: ' + missing.join(','));
 out.sort((a, b) => a.icao.localeCompare(b.icao));
 writeFileSync(new URL('../src/data/airports.json', import.meta.url), JSON.stringify(out));
+console.log('Left out, no usable runway position:', dropped.join(' '));
 console.log(`${out.length} airports, ${out.reduce((n, a) => n + a.runways.length, 0)} runways`);

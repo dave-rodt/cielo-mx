@@ -10,6 +10,17 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <title>Cielo MX</title>
   <style>
+    /* ---- Home picture and start-up splash ---- */
+    #boot { position: fixed; inset: 0; z-index: 7; overflow: hidden; background: #0a1524; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .6s, visibility 0s .6s; }
+    #boot img { width: 100%; height: 100%; object-fit: cover; animation: drift 40s ease-in-out infinite alternate; }
+    body.homeOn #boot, body:has(#splash:not(.gone)) #boot { opacity: 1; visibility: visible; transition: opacity .3s; }
+    @keyframes drift { from { transform: scale(1.02); } to { transform: scale(1.09) translate(-1%, -1%); } }
+    @media (prefers-reduced-motion: reduce) { #boot img { animation: none; } }
+    #splash { position: fixed; inset: 0; z-index: 9; display: grid; place-content: center; justify-items: center; gap: 22px; color: #fff; background: rgba(5,12,22,.45); transition: opacity .5s, visibility 0s .5s; }
+    #splash.gone { opacity: 0; visibility: hidden; }
+    #splash span { width: 150px; height: 3px; border-radius: 2px; background: linear-gradient(90deg, transparent, #39b4ff, transparent) 0 0 / 60% 100% no-repeat rgba(255,255,255,.15); animation: slide 1.2s linear infinite; }
+    @keyframes slide { from { background-position: -150% 0; } to { background-position: 250% 0; } }
+    #splash .logo { font: 800 56px/1 system-ui, sans-serif; letter-spacing: .04em; } #splash .logo i { font-style: normal; color: #39b4ff; }
     html, body, #globe { margin: 0; height: 100%; width: 100%; overflow: hidden; background: #000; font: 14px system-ui, sans-serif; }
     #panel { position: fixed; top: max(8px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); z-index: 5;
       background: rgba(10,14,20,.82); color: #eee; padding: 10px; border-radius: 10px; width: 250px; }
@@ -62,7 +73,7 @@
     #hud.ck #hudInfo { top: max(8px, env(safe-area-inset-top)); width: min(560px, calc(100% - 640px)); justify-content: center; }
     #hud.ck #hudInfo p { text-align: center; } #hud.ck #hudTop { top: 120px; }
     @media (pointer: coarse) {
-      #pfd { top: max(52px, env(safe-area-inset-top)); bottom: auto; width: 225px; height: 125px; }
+      #pfd { top: calc(max(10px, env(safe-area-inset-top)) + 54px); bottom: auto; width: 225px; height: 125px; }
       #hudInfo { top: max(8px, env(safe-area-inset-top)); bottom: auto; right: auto; left: 50%; transform: translateX(-50%); width: min(440px, calc(100% - 560px)); justify-content: center; }
       #hudInfo p { text-align: center; }
       #hudTop { top: 120px; }
@@ -146,8 +157,11 @@
 </head>
 <body>
   <div id="globe"></div>
+  <div id="boot"><img src="img/hero.webp" alt=""></div>
+  <div id="splash"><div class="logo">CIELO <i>MX</i></div><span></span></div>
   <div id="panel">
     <strong>Cielo MX</strong>
+    <header id="sheetHead"><h2 id="sheetTitle"></h2><button id="sheetX" aria-label="Close">✕</button></header>
     <div id="tabs"><button data-tab="fly" class="on">Fly</button><button data-tab="along">Alongside</button><button data-tab="set">Settings</button><button data-tab="log">Logbook</button></div>
     <section data-tab="fly">
       <div id="flyPick">
@@ -196,17 +210,23 @@
       <button id="lnMake" class="alt">Copy share link</button><div id="lnOut"></div>
     </section>
     <section data-tab="set" hidden>
+      <h3>Graphics</h3>
+      <label>Quality</label><select id="preset"></select>
+      <label class="chk"><input type="checkbox" id="dynRes" checked> Lower resolution automatically when slow</label>
+      <button id="perfRun" class="alt">Test this device (1 minute)</button>
+      <h3>Sound</h3>
+      <label>Volume</label><input id="volume" type="range" min="0" max="1" step="0.05" value="0.7">
+      <label class="chk"><input type="checkbox" id="radio" checked> Tower radio (simulated, spoken)</label>
+      <h3>Flying</h3>
+      <label class="chk"><input type="checkbox" id="assist" checked> Assists: auto-trim and bank assist</label>
+      <label class="chk"><input type="checkbox" id="details"> Show all flight data</label>
+      <div id="tiltBox"></div>
+      <h3>Pilot</h3>
       <label>Pilot name</label><input id="pilot" autocomplete="off" maxlength="24" placeholder="Captain">
       <label>Aircraft color</label><input id="color" type="color" value="#f2f4f7">
-      <label>Quality</label><select id="preset"></select>
-      <label>Sound volume</label><input id="volume" type="range" min="0" max="1" step="0.05" value="0.7">
-      <label class="chk"><input type="checkbox" id="assist" checked> Assists: auto-trim and bank assist</label>
-      <label class="chk"><input type="checkbox" id="radio" checked> Tower radio (simulated, spoken)</label>
-      <label>Performance test (about 1 minute)</label><button id="perfRun" class="alt">Test this device</button>
-      <label class="chk"><input type="checkbox" id="dynRes" checked> Lower resolution automatically when slow</label>
-      <label>Keys and controller</label>
+      <div id="keysBox"><h3>Keys and controller</h3>
       <div id="bindings"></div>
-      <button id="bindReset" class="alt">Reset keys and controller</button>
+      <button id="bindReset" class="alt">Reset keys and controller</button></div>
     </section>
     <section data-tab="log" hidden><div id="logbook"></div></section>
     <div id="stats"></div>
@@ -224,6 +244,7 @@
     </div>
   </div>
   <div id="hud"><canvas id="pfd"></canvas><div id="hudInfo"><div id="hudTop"><div id="hudWarn"></div><div id="hudMsg"></div><div id="atc" aria-live="polite"></div></div><p></p></div></div>
+  <div id="result" role="status"></div>
   <div id="perf"><pre id="perfText"></pre><button id="perfUse" hidden></button> <button id="perfDone" hidden>Close</button></div>
   <div id="windowFrame"><div></div></div>
   <div id="touch"></div>

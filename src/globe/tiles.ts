@@ -7,7 +7,7 @@ import * as Cesium from 'cesium';
 export let tilesOn = false; // tiles are loaded and drawn
 export const tilesReady = () => tilesOn && !!tileset;
 // All tiles for the current view are loaded (the globe's own tilesLoaded means nothing while the globe is hidden).
-export const tilesIdle = () => !tilesOn || !tileset || tileset.tilesLoaded;
+export const tilesIdle = () => !wanted || failed || !tileset || (tilesOn && tileset.tilesLoaded);
 let tileset: Cesium.Cesium3DTileset | null = null, wanted = false, loading = false, failed = false;
 let fogShader: Cesium.CustomShader | null = null;
 // The tiles carry baked daylight and no normals, so the look follows the sun and the fog like the globe does (see effects.ts setFog and tint).
@@ -24,6 +24,19 @@ export function setTileLook(invVis: number, fog: Cesium.Cartesian3, day: number)
   look.invVis = invVis; look.fog = fog; look.day = day;
   for (const sh of [fogShader, bldShader]) if (sh) { sh.setUniform('u_invVis', invVis); sh.setUniform('u_fog', fog); sh.setUniform('u_day', day); }
 }
+// Night windows: how dark it is (0 day, 1 night) and the local frame. The frame's origin moves only when the camera is 40 km away from it.
+const night = { v: 0, cam: new Cesium.Cartesian3(), rot: new Cesium.Matrix3(), inv: new Cesium.Matrix4(), origin: null as Cesium.Cartesian3 | null };
+export function setNight(v: number) { night.v = v; bldShader?.setUniform('u_night', v); }
+function nightFrame(cam: Cesium.Cartesian3) {
+  if (!bldShader || !night.v) return;
+  if (!night.origin || Cesium.Cartesian3.distance(cam, night.origin) > 40000) {
+    night.origin = Cesium.Cartesian3.clone(cam);
+    night.inv = Cesium.Matrix4.inverseTransformation(Cesium.Transforms.eastNorthUpToFixedFrame(cam), new Cesium.Matrix4());
+    Cesium.Matrix4.getMatrix3(night.inv, night.rot); bldShader.setUniform('u_local', night.rot);
+  }
+  bldShader.setUniform('u_cam', Cesium.Matrix4.multiplyByPoint(night.inv, cam, night.cam));
+}
+const nightUniforms = () => ({ u_night: { type: Cesium.UniformType.FLOAT, value: night.v }, u_cam: { type: Cesium.UniformType.VEC3, value: night.cam }, u_local: { type: Cesium.UniformType.MAT3, value: night.rot } });
 const lookUniforms = () => ({ u_invVis: { type: Cesium.UniformType.FLOAT, value: look.invVis }, u_fog: { type: Cesium.UniformType.VEC3, value: look.fog }, u_day: { type: Cesium.UniformType.FLOAT, value: look.day } });
 
 // Cesium OSM Buildings (ion asset 96188, OpenStreetMap footprints extruded to their height; ODbL): 3D buildings on Medium, and on High
@@ -32,12 +45,26 @@ const lookUniforms = () => ({ u_invVis: { type: Cesium.UniformType.FLOAT, value:
 // Colors: the building's own OSM colour tag when set, else warm stucco tones picked from the OSM id (taste values, Mexican towns),
 // light concrete for tall towers, gray for sheds and hangars. REPLACE blend puts the style color in the material before our shader,
 // so the shader's daylight and fog apply on top of it (Cesium ModelFS.glsl: materialStage, customShaderStage, lightingStage, cpuStylingStage).
+// After sunset about a third of the windows light up (made-up pattern, 3 m cells on the walls). The shader needs wall positions that stay put
+// while the camera moves and are precise to centimeters, so it works in a local east-north-up frame near the aircraft (nightFrame).
 // Shading is unlit plus our own sun term, so the buildings fog and darken like the globe material (effects.ts setFog).
 const BLD_FS = `
 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
   float s = length(fsInput.attributes.positionEC) * u_invVis;
   float sun = max(dot(normalize(fsInput.attributes.normalEC), czm_lightDirectionEC), 0.0);
   vec3 c = czm_linearToSrgb(material.diffuse * u_day * (0.6 + 0.5 * sun)); // fog in screen colors, as above
+  if (u_night > 0.0) {
+    mat3 toLocal = u_local * czm_inverseViewRotation;
+    vec3 p = u_cam + toLocal * fsInput.attributes.positionEC, n = toLocal * normalize(fsInput.attributes.normalEC);
+    if (abs(n.z) < 0.5) {
+      vec2 q = vec2(dot(p.xy, normalize(vec2(-n.y, n.x))), p.z) / vec2(3.0, 3.2), id = floor(q), f = fract(q);
+      float h = fract(sin(dot(id, vec2(12.9898, 78.233)) + floor(dot(p.xy, n.xy) * 0.2)) * 43758.5453);
+      vec2 w = fwidth(q);
+      float pane = step(0.22, f.x) * step(f.x, 0.78) * step(0.3, f.y) * step(f.y, 0.8) * step(h, 0.32);
+      float lit = mix(pane, 0.09, smoothstep(0.25, 0.9, max(w.x, w.y))); // far away: the average, so the walls do not flicker
+      c += mix(vec3(1.0, 0.72, 0.38), vec3(0.95, 0.93, 0.85), step(0.7, fract(h * 37.0))) * lit * u_night * 0.85;
+    }
+  }
   material.diffuse = czm_srgbToLinear(mix(c, u_fog, clamp(1.0 - exp(-3.912 * s * s), 0.0, 1.0)));
 }`;
 const BLD_STYLE = new Cesium.Cesium3DTileStyle({ color: { conditions: [
@@ -58,12 +85,13 @@ export async function setOsmBuildings(viewer: Cesium.Viewer, on: boolean) {
   if (!show || bldLoading || bldFailed) return;
   bldLoading = true;
   try {
-    bldShader = new Cesium.CustomShader({ uniforms: lookUniforms(), lightingModel: Cesium.LightingModel.UNLIT, fragmentShaderText: BLD_FS });
+    bldShader = new Cesium.CustomShader({ uniforms: { ...lookUniforms(), ...nightUniforms() }, lightingModel: Cesium.LightingModel.UNLIT, fragmentShaderText: BLD_FS });
     const t = await Cesium.createOsmBuildingsAsync({ style: BLD_STYLE });
     t.maximumScreenSpaceError = 16; t.cacheBytes = 128 * 1024 * 1024; // Cesium defaults (16, 512 MB); smaller cache for the iPad
     t.colorBlendMode = Cesium.Cesium3DTileColorBlendMode.REPLACE;
     t.customShader = bldShader;
     t.shadows = Cesium.ShadowMode.DISABLED;
+    viewer.scene.preRender.addEventListener(() => nightFrame(viewer.camera.positionWC));
     bld = viewer.scene.primitives.add(t);
     bld.show = bldWanted && !(wanted && !failed);
   } catch { bldFailed = true; } // offline or no access: flat imagery only. ponytail: no retry until reload
@@ -83,7 +111,9 @@ export async function setGoogleTiles(viewer: Cesium.Viewer, on: boolean) {
     t.shadows = Cesium.ShadowMode.RECEIVE_ONLY;
     // Quota stop, network loss or a bad token while streaming: drop the tiles and show the globe again.
     t.tileFailed.addEventListener(() => fail(viewer));
-    t.allTilesLoaded.addEventListener(() => { if (wanted && !failed && !tilesOn) { tilesOn = true; viewer.scene.globe.show = false; } });
+    // Hide the globe as soon as the tiles cover the view once. Until then both show, and the globe pokes through as dark patches.
+    const cover = () => { if (wanted && !failed && !tilesOn) { tilesOn = true; viewer.scene.globe.show = false; } };
+    t.initialTilesLoaded.addEventListener(cover); t.allTilesLoaded.addEventListener(cover);
     tileset = viewer.scene.primitives.add(t); tileset.show = wanted;
   } catch { failed = true; void setOsmBuildings(viewer, bldWanted); } // ponytail: no retry until the page reloads
   loading = false;

@@ -51,9 +51,9 @@ function start() {
   const viewer = createViewer('globe');
 
   // Personal settings, kept in this browser.
-  interface Prefs { pilot: string; aircraft: string; colors: Record<string, string>; volume: number; assist: boolean; dynRes: boolean; radio: boolean; airport: string; runway: string; dest: string }
+  interface Prefs { pilot: string; aircraft: string; colors: Record<string, string>; volume: number; assist: boolean; dynRes: boolean; radio: boolean; details: boolean; airport: string; runway: string; dest: string }
   const link = parseShareLink(location.search);
-  const prefs: Prefs = { pilot: '', aircraft: link ? 'a320' : 'c172', colors: {}, volume: 0.7, assist: true, dynRes: true, radio: true, airport: '', runway: '', dest: '', ...JSON.parse(localStorage.getItem('prefs') ?? '{}') };
+  const prefs: Prefs = { pilot: '', aircraft: link ? 'a320' : 'c172', colors: {}, volume: 0.7, assist: true, dynRes: true, radio: true, details: false, airport: '', runway: '', dest: '', ...JSON.parse(localStorage.getItem('prefs') ?? '{}') };
   const savePrefs = () => localStorage.setItem('prefs', JSON.stringify(prefs));
 
   // Tabs.
@@ -76,7 +76,7 @@ function start() {
   // Mazatlán (MMMZ) is the first airport in every list and the one selected at each start (the user's choice, 2026-12-09).
   const FIRST = 'MMMZ';
   const rank = (icao: string) => { const i = REQUIRED.indexOf(icao); return icao === FIRST ? -1 : i < 0 ? 99 : i; };
-  const sorted = [...AIRPORTS].sort((a, b) => rank(a.icao) - rank(b.icao) || a.icao.localeCompare(b.icao));
+  const sorted = [...AIRPORTS].sort((a, b) => rank(a.icao) - rank(b.icao) || (a.country === 'MX' ? 0 : 1) - (b.country === 'MX' ? 0 : 1) || a.icao.localeCompare(b.icao));
   for (const a of sorted) aptSel.add(new Option(`${a.icao} ${a.city} (${a.elevM} m)`, a.icao));
   const cur = () => AIRPORTS.find(a => a.icao === aptSel.value)!;
   const fillRunways = () => {
@@ -126,6 +126,7 @@ function start() {
   // The runway of a start on the ground, as an approach a little before its threshold would see it (null for a start in the air).
   let departure: ReturnType<typeof findIls> = null;
   const assistIn = $<HTMLInputElement>('assist'); assistIn.checked = prefs.assist; assistIn.onchange = () => { prefs.assist = assistIn.checked; savePrefs(); sim.model.autoTrim = prefs.assist; };
+  const detIn = $<HTMLInputElement>('details'), setDet = () => { document.body.classList.toggle('details', prefs.details); }; detIn.checked = prefs.details; setDet(); detIn.onchange = () => { prefs.details = detIn.checked; savePrefs(); setDet(); };
   const dynIn = $<HTMLInputElement>('dynRes'); dynIn.checked = dynRes.on = prefs.dynRes; dynIn.onchange = () => { prefs.dynRes = dynRes.on = dynIn.checked; savePrefs(); };
   $('bindReset').onclick = () => { controls.resetBindings(); renderBindings($('bindings'), controls); };
   // Browsers start sound only after a tap or key press.
@@ -134,8 +135,20 @@ function start() {
   // Logbook entries from landings and crashes.
   const D = 180 / Math.PI;
   const nearestApt = (lat: number, lon: number) => { let best = AIRPORTS[0], bd = Infinity; for (const a of AIRPORTS) { const d = distanceKm(lat, lon, a.lat, a.lon); if (d < bd) { bd = d; best = a; } } return { a: best, km: bd }; };
+  let cardWait = 0;
   sim.onEvent = e => {
     const t = sim.trip, base = { date: new Date().toISOString().slice(0, 16).replace('T', ' '), aircraft: sim.cfg.short, from: t.from, minutes: Math.round(t.airborneS / 60), maxAltFt: Math.round(t.maxAltFt / 100) * 100 };
+    if (e.kind === 'landing') {
+      const r = e.result, w = r.runway;
+      const card = () => menu.result({ title: r.grade, score: r.score, lines: [['Score', `${r.score}/100`], ['Touchdown', `${r.fpm} ft/min`],
+        ...(w ? [['Runway', `${w.airport} ${w.id}`], ['Past the threshold', `${w.pastThresholdM} m`], ['Off center', `${Math.abs(w.offCenterM)} m ${w.offCenterM >= 0 ? 'right' : 'left'}`]] as [string, string][] : [['Runway', 'None']] as [string, string][])] });
+      // Wait until the plane has slowed to about 30 kt: the card covers the runway while you still steer. A touch-and-go shows none.
+      const m = sim.model; clearInterval(cardWait);
+      cardWait = window.setInterval(() => {
+        if (sim.model !== m || !sim.running || m.crashed || m.out.aglM > 15) clearInterval(cardWait);
+        else if (m.onGround && m.out.groundSpeed < 15) { clearInterval(cardWait); card(); }
+      }, 300);
+    } else menu.result({ title: 'Crashed', crash: true, lines: [['Cause', e.why]] });
     if (e.kind === 'landing') addLog({ ...base, to: e.result.runway?.airport ?? 'field', result: `${e.result.grade}, ${e.result.fpm} fpm, ${e.result.score}/100${e.result.runway ? ` on ${e.result.runway.id}` : ''}`, score: e.result.score });
     else if (t.airborneS > 5 || t.distKm > 0.3) addLog({ ...base, to: nearestApt(sim.model.lat * D, sim.model.lon * D).a.icao, result: `Crashed: ${e.why}` });
   };
@@ -255,7 +268,7 @@ function start() {
     if (spawning) return;
     spawning = true; lastKind = kind;
     (document.activeElement as HTMLElement | null)?.blur(); // keep arrow keys from changing the dropdowns
-    sim.stop();
+    sim.stop(); clearInterval(cardWait); $('result').classList.remove('on');
     try {
       const [ri, ei] = rwySel.value.split(':').map(Number);
       const r = cur().runways[ri];
@@ -326,7 +339,7 @@ function start() {
   $('tfcAlong').onclick = () => { const h = traffic.selected; const t = h ? traffic.get(h) : null; if (!t?.ac.callsign) return; traffic.stopFollow(); alFlight.value = t.ac.callsign; startAlong([t.ac.callsign], alSeat.value, t.ac); };
   // Game screens (home, flight setup, hangar, loading, pause). Escape steps back through them, or pauses a flight.
   const menu = new Menu({
-    viewer, aircraft: AIRCRAFT, airports: sorted, featured: [FIRST, ...REQUIRED],
+    viewer, aircraft: AIRCRAFT, airports: sorted,
     fly: kind => go(kind), running: () => sim.running, paused: () => sim.paused, setPaused: p => { sim.paused = p; },
     restart: () => void go(lastKind), stop: () => { along.stop(); sim.stop(); }, setMenuOpen: o => { controls.menuOpen = o; }, showTab,
   });

@@ -44,10 +44,11 @@ export class Hud {
   }
 
   // One readout box: small label over the value. Only rewritten when the text changes (each write makes the browser redo layout).
-  private set(label: string, value: string, cls = '') {
+  // extra: shown only with "Show all flight data" on, or while it is a warning (CSS).
+  private set(label: string, value: string, cls = '', extra = false) {
     let b = this.cells.get(label);
     if (!b) {
-      const d = document.createElement('div'), l = document.createElement('span'); l.textContent = label;
+      const d = document.createElement('div'); if (extra) d.dataset.extra = label; const l = document.createElement('span'); l.textContent = label;
       b = document.createElement('b'); d.append(l, b); this.info.insertBefore(d, this.info.lastElementChild); this.cells.set(label, b);
     }
     if (b.textContent !== value) b.textContent = value;
@@ -69,27 +70,29 @@ export class Hud {
     // Text 10 times a second: numbers changing faster cannot be read.
     if (now - this.lastText < 100) return;
     this.lastText = now;
+    // Speed and altitude also show here in the cockpit view, where the touch buttons partly cover the panel.
+    this.set('IAS', `${(v.ias * KT).toFixed(0)} kt`, '', true); this.set('ALT', `${(Math.round((m.h + m.mslOffset) * FT / 10) * 10).toLocaleString('en-US')} ft`, '', true);
     this.set('GS', `${(v.groundSpeed * KT).toFixed(0)} kt`);
     this.set('AGL', Number.isFinite(v.aglM) ? `${(v.aglM * FT).toFixed(0)} ft` : '--');
-    this.set('MACH', v.mach.toFixed(2));
-    this.set('THR', `${(m.throttle * 100).toFixed(0)}%`);
+    this.set('MACH', v.mach.toFixed(2), '', true);
+    this.set('THR', `${(m.throttle * 100).toFixed(0)}%`, '', true);
     this.set('FLAPS', m.cfg.flaps[m.flapIdx].label);
     this.set('GEAR', m.gearDown ? 'DOWN' : 'UP', m.gearDown ? 'ok' : '');
-    this.set('AOA', v.ias * KT < 20 ? '--' : `${(v.alpha * DEG).toFixed(1)}°`); // below 20 kt the airflow angle means nothing (parked: any value)
-    this.set('G', v.nz.toFixed(1));
+    this.set('AOA', v.ias * KT < 20 ? '--' : `${(v.alpha * DEG).toFixed(1)}°`, '', true); // below 20 kt the airflow angle means nothing (parked: any value)
+    this.set('G', v.nz.toFixed(1), '', true);
     this.set('WIND', windFrom(v.windN, v.windE));
-    this.set('QNH', String(Math.round(o.qnhHpa)));
+    this.set('QNH', String(Math.round(o.qnhHpa)), '', true);
     // Visibility from the weather in use. 40 km stands for a report of 10 km or more (or no report), so it shows as 10+ km.
-    if (o.visM !== undefined) this.set('VIS', o.visM >= 40000 ? '10+ km' : o.visM >= 10000 ? `${Math.round(o.visM / 1000)} km` : `${(o.visM / 1000).toFixed(1)} km`, o.visM < 5000 ? 'warn' : '');
-    this.set('TURB est.', o.turb.level.toUpperCase(), o.turb.level === 'none' ? '' : 'warn');
-    this.set('TRIM', o.autoTrim ? 'ON' : 'OFF');
-    this.set('CAM', o.camera.toUpperCase());
+    if (o.visM !== undefined) this.set('VIS', o.visM >= 40000 ? '10+ km' : o.visM >= 10000 ? `${Math.round(o.visM / 1000)} km` : `${(o.visM / 1000).toFixed(1)} km`, o.visM < 5000 ? 'warn' : '', true);
+    this.set('TURB est.', o.turb.level.toUpperCase(), o.turb.level === 'none' ? '' : 'warn', true);
+    this.set('TRIM', o.autoTrim ? 'ON' : 'OFF', '', true);
+    this.set('CAM', o.camera.toUpperCase(), '', true);
     this.set('AP', o.ap.app ? `ILS${o.ap.gsOn ? ' LOC G/S' : ' LOC'}` : o.ap.on ? [o.ap.hdg !== null ? 'H' + String(Math.round(hdg360(o.ap.hdg)) || 360).padStart(3, '0') : '',
-      o.ap.alt !== null ? Math.round(o.ap.alt * FT / 100) * 100 + '' : '', o.ap.spd !== null ? Math.round(o.ap.spd * KT) + 'kt' : ''].filter(Boolean).join(' ') : 'OFF', o.ap.on ? 'ap' : '');
-    const extra = [o.turb.parts.length ? 'Turbulence: ' + o.turb.parts.slice(0, 2).map(p => p.name).join(', ') : '', o.extra?.() ?? ''].filter(Boolean).join('\n');
+      o.ap.alt !== null ? Math.round(o.ap.alt * FT / 100) * 100 + '' : '', o.ap.spd !== null ? Math.round(o.ap.spd * KT) + 'kt' : ''].filter(Boolean).join(' ') : 'OFF', o.ap.on ? 'ap' : '', true);
+    const extra = [o.turb.parts.length && document.body.classList.contains('details') ? 'Turbulence: ' + o.turb.parts.slice(0, 2).map(p => p.name).join(', ') : '', o.extra?.() ?? ''].filter(Boolean).join('\n');
     const x = this.info.lastElementChild!; if (x.textContent !== extra) x.textContent = extra;
     const w: string[] = [];
-    if (m.crashed) w.push(`CRASHED: ${m.crashed}. Press R to restart`);
+    if (m.crashed) w.push('CRASHED');
     else {
       if (o.paused) w.push('PAUSED');
       if (v.stall) w.push('STALL');

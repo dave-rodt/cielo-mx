@@ -1,5 +1,5 @@
 import * as Cesium from 'cesium';
-import { setTileLook } from '../globe/tiles';
+import { setNight, setTileLook } from '../globe/tiles';
 import type { Conditions } from './weather';
 import type { CloudLayer } from './awc';
 import { mulberry32 } from './turbulence';
@@ -112,6 +112,7 @@ export class WeatherFx {
   // Runs every frame before Cesium updates its fog (used for tile culling only). Cesium multiplies density by
   // (1 - |cos of the angle to the vertical|); divide that back out (not below 0.3).
   private frame() {
+    if (this.dome?.show) Cesium.Matrix4.fromTranslation(this.viewer.camera.positionWC, this.dome.modelMatrix); // the dome moves with the camera
     const cam = this.viewer.camera, f = this.viewer.scene.fog;
     const n = Cesium.Cartesian3.normalize(cam.positionWC, new Cesium.Cartesian3());
     const tilt = 1 - Math.abs(Cesium.Cartesian3.dot(cam.directionWC, n));
@@ -140,8 +141,47 @@ export class WeatherFx {
     // Cesium draws the Moon as a lit ball. Near new moon (within 25 degrees of the sun) its lit side faces away from us, so it showed as a
     // black disc next to the sun (seen 2026-12-09, new moon). A real thin crescent is lost in the glare, so hide it then.
     const moon = Cesium.Cartesian3.normalize(Cesium.Matrix3.multiplyByVector(m, Cesium.Simon1994PlanetaryPositions.computeMoonPositionInEarthInertialFrame(jd), new Cesium.Cartesian3()), new Cesium.Cartesian3());
+    this.dusk(sun, up);
     if (this.viewer.scene.moon) this.viewer.scene.moon.show = Math.acos(Math.min(1, Cesium.Cartesian3.dot(sun, moon))) * 180 / Math.PI > 25;
     this.tint();
+  }
+
+  // Twilight. Cesium's sky goes black the moment the sun sets. So from 4 degrees above the horizon a dome of our own fades in over it:
+  // orange toward the sun, a dim rose band opposite, dusk blue overhead. It darkens until the sun is 12 degrees down (nautical twilight,
+  // https://www.weather.gov/fsd/twilight), then gives way to the stars. The light on the ground and the aircraft keeps a 5 degree height,
+  // because Cesium lights from below once the sun is down. Colors are taste values.
+  private sunLight = new Cesium.SunLight(); private duskLight = new Cesium.DirectionalLight({ direction: new Cesium.Cartesian3(1, 0, 0), intensity: 2 });
+  private dome: Cesium.Primitive | null = null; private domeMat: Cesium.Material | null = null;
+  private dusk(sun: Cesium.Cartesian3, up: Cesium.Cartesian3) {
+    const C = Cesium.Cartesian3, scene = this.viewer.scene, e = this.sunElevDeg, sat = (v: number) => Math.min(1, Math.max(0, v)), MIN = 5;
+    if (scene.skyBox) scene.skyBox.show = e < -7;
+    if (scene.skyAtmosphere) scene.skyAtmosphere.show = e > -1; // fully behind the dome from 0 degrees; later it would show a day sky, lit by the raised light
+    setNight(sat((1 - e) / 6));
+    const flat = C.normalize(C.subtract(sun, C.multiplyByScalar(up, C.dot(sun, up), new C()), new C()), new C()), a = MIN * Math.PI / 180;
+    const alpha = sat((4 - e) / 4) * sat((e + 15) / 5);
+    if (!this.dome && alpha > 0) {
+      this.domeMat = new Cesium.Material({ translucent: true, fabric: { type: 'CieloDusk', uniforms: { sunDir: new C(1, 0, 0), level: 1, fade: 0 }, source: `
+        czm_material czm_getMaterial(czm_materialInput m) {
+          czm_material o = czm_getDefaultMaterial(m);
+          vec3 d = normalize(czm_inverseViewRotation * -m.positionToEyeEC), up = normalize(czm_viewerPositionWC);
+          float h = dot(d, up), side = dot(normalize(d - up * h), sunDir) * 0.5 + 0.5, w = side * side, y = max(h, 0.0);
+          vec3 zen = mix(vec3(0.10, 0.17, 0.36), vec3(0.17, 0.26, 0.48), w);
+          vec3 mid = mix(vec3(0.34, 0.33, 0.50), vec3(0.86, 0.52, 0.42), w);
+          vec3 low = mix(vec3(0.36, 0.38, 0.50), vec3(1.0, 0.60, 0.26), w);
+          vec3 c = mix(low, mid, smoothstep(0.0, 0.14, y)); c = mix(c, zen, smoothstep(0.06, 0.55, y));
+          o.diffuse = vec3(0.0); o.emission = czm_gammaCorrect(c * mix(level, sqrt(level), w * (1.0 - smoothstep(0.0, 0.3, y))));
+          o.alpha = fade; return o; }` } });
+      this.dome = scene.primitives.add(new Cesium.Primitive({ asynchronous: false,
+        geometryInstances: new Cesium.GeometryInstance({ id: 'dusk', geometry: new Cesium.EllipsoidGeometry({ radii: new C(9e5, 9e5, 9e5), vertexFormat: Cesium.MaterialAppearance.MaterialSupport.BASIC.vertexFormat }) }),
+        appearance: new Cesium.MaterialAppearance({ material: this.domeMat, flat: true, translucent: true, closed: false, materialSupport: Cesium.MaterialAppearance.MaterialSupport.BASIC, renderState: { cull: { enabled: false }, depthTest: { enabled: true }, depthMask: false, blending: Cesium.BlendingState.ALPHA_BLEND } }) }), 0);
+    }
+    if (this.dome) {
+      this.dome.show = alpha > 0; const u = this.domeMat!.uniforms;
+      u.sunDir = flat; u.level = sat((e + 12) / 14) ** 1.6; u.fade = alpha;
+    }
+    if (e >= MIN) { scene.light = this.sunLight; return; }
+    const to = C.add(C.multiplyByScalar(flat, Math.cos(a), new C()), C.multiplyByScalar(up, Math.sin(a), new C()), new C());
+    C.negate(to, this.duskLight.direction); this.duskLight.intensity = 1 + sat((e + 6) / 10); scene.light = this.duskLight;
   }
 
   // Fog color. Thick fog and mist are light gray; in clear air distant ground fades to a pale sky blue (aerial perspective),

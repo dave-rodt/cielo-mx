@@ -77,7 +77,7 @@ const HP = 745.7;
 //   thrust lapse, control rates; the center of gravity, placed 1.6 m ahead of the main wheels.
 // Model frame to body frame: body = (-2.97 - x, y, -0.36 - z) m.
 export const A320: AircraftConfig = {
-  id: 'a320', name: 'Airbus A320neo (generic)', short: 'A320neo', autopilot: true, autoland: true, vappKt: 135,
+  id: 'a320', name: 'Airbus A320neo', short: 'A320neo', autopilot: true, autoland: true, vappKt: 135,
   card: { role: 'Twin-jet airliner', stats: [['Max Mach', '0.82'], ['Max altitude', '39,100 ft'], ['Wingspan', '35.8 m']] },
   view: { eye: [13.22, -0.45, -1.76], chase: [-70, 0, -16], windowDeg: [-12, 18] },
   model: { url: 'models/a320neo.glb', cg: [-2.97, -0.36], interior: true, hideInside: ['Windsheild'] }, // the outer windshield is opaque

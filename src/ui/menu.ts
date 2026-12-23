@@ -1,8 +1,10 @@
 import * as Cesium from 'cesium';
 import './menu.css';
 import type { AircraftConfig } from '../flight/aircraft';
-import type { Airport } from '../data/airports';
+import { countryName, SUGGESTED, type Airport } from '../data/airports';
 import { sunsetSolarHour } from '../globe/geo';
+import { frameCap } from '../globe/globe';
+import { tilesIdle } from '../globe/tiles';
 
 // Game screens over the live globe: home, flight setup, hangar, loading and pause. They drive the existing menu controls
 // (the selects and inputs in index.html, whose handlers in main.ts do the work), so spawning, weather and traffic are unchanged.
@@ -22,7 +24,6 @@ export interface MenuHooks {
   viewer: Cesium.Viewer;
   aircraft: AircraftConfig[];
   airports: Airport[];          // the brief's airports first
-  featured: string[];           // shown before any search
   fly: (kind: 'ground' | 'final') => Promise<void>; // resolves once the aircraft is placed
   running: () => boolean;
   paused: () => boolean;
@@ -43,8 +44,9 @@ const WX: [WxChoice, string, [number, number, number, number, string, number, st
   ['rain', 'Rain', [160, 12, 20, 5, 'OVC', 1500, 'RA']],
 ];
 const TIPS = [
-  'Press Esc (or the menu button) to pause, restart or change your flight.',
-  'C changes the camera: chase, cockpit, tower and more. Drag to look around.',
+  matchMedia('(pointer: coarse)').matches ? 'The menu button at the top left pauses the flight.' : 'Press Esc to pause, restart or change your flight.',
+  'Change the camera for the chase, cockpit and tower views. In the cockpit, drag to look around.',
+  'ILS guides you to the runway ahead. The A320neo can land itself.',
   'Live weather comes from the nearest airport report, updated as you fly.',
   'Tap a live aircraft on the map or the globe to follow it.',
   'On final, aim for the PAPI: two white and two red lights means on the glide path.',
@@ -56,8 +58,7 @@ interface Setup { time: TimeChoice; wx: WxChoice; start: 'ground' | 'final' }
 export class Menu {
   screen: Screen | null = null;
   private setup: Setup = { time: 'now', wx: 'live', start: 'ground', ...JSON.parse(localStorage.getItem('setup') ?? '{}') };
-  private query = '';
-  private orbitOff: (() => void) | null = null;
+  private query = ''; private country = ''; // '' = the suggested airports
   private wasPaused = false;
   private sheetBack: Screen | null = null;
 
@@ -71,8 +72,15 @@ export class Menu {
     const search = $<HTMLInputElement>('suSearch');
     search.oninput = () => { this.query = norm(search.value.trim()); this.renderAirports(); };
     search.onkeydown = e => { if (e.key === 'Enter') (search.parentElement!.querySelector('.apt') as HTMLButtonElement | null)?.click(); if (e.key === 'Escape') search.blur(); };
+    const cs = $<HTMLSelectElement>('suCountry'), n = new Map<string, number>();
+    for (const a of h.airports) n.set(a.country, (n.get(a.country) ?? 0) + 1);
+    const opt = (iso: string) => new Option(`${countryName(iso)} (${n.get(iso)})`, iso);
+    cs.add(new Option('Suggested airports', '')); cs.add(opt('MX'));
+    for (const iso of [...n.keys()].filter(i => i !== 'MX').sort((a, b) => countryName(a).localeCompare(countryName(b)))) cs.add(opt(iso));
+    cs.onchange = () => { this.country = cs.value; this.query = search.value = ''; this.renderAirports(); $('suApts').scrollTop = 0; };
     $('suFly').onclick = () => void this.fly();
     $('sheetClose').onclick = () => this.closeSheet();
+    $('sheetX').onclick = () => this.closeSheet();
     $('sheetDim').onclick = () => this.closeSheet();
   }
 
@@ -91,6 +99,9 @@ export class Menu {
     for (const id of ['home', 'setup', 'hangar', 'loading', 'pause']) $(id).classList.toggle('on', id === s);
     $('loading').classList.remove('out');
     this.screen = s;
+    if (s !== 'home') this.wake(); // every way out of the home screen: at its 4 frames a second a flight runs in slow motion
+    document.body.classList.toggle('homeOn', s === 'home'); $('splash').classList.add('gone');
+    if (s) $('result').classList.remove('on');
     document.body.classList.toggle('menu', s !== null);
     this.h.setMenuOpen(s !== null);
     if (s === 'setup') this.renderSetup();
@@ -100,12 +111,12 @@ export class Menu {
   goHome() {
     if (this.h.running()) this.h.stop();
     this.show('home');
-    this.orbit();
+    this.rest();
   }
 
   goSetup() {
     if (this.h.running()) this.h.stop();
-    this.stopOrbit();
+    this.wake();
     this.show('setup');
     this.flyToAirport();
   }
@@ -120,6 +131,7 @@ export class Menu {
     this.sheetBack = this.screen;
     $('panel').classList.add('sheet'); $('panel').classList.remove('collapsed');
     $('tabs').style.display = tabs ? '' : 'none';
+    $('sheetTitle').textContent = tabs ? 'Options' : { along: 'Fly Alongside', log: 'Logbook', set: 'Settings' }[tab] ?? 'Options';
     document.body.classList.add('sheetOpen');
     this.h.showTab(tab);
   }
@@ -133,11 +145,11 @@ export class Menu {
   alongStarted() {
     if (!document.body.classList.contains('sheetOpen')) return;
     $('panel').classList.remove('sheet'); $('tabs').style.display = ''; document.body.classList.remove('sheetOpen');
-    this.stopOrbit(); this.show(null);
+    this.wake(); this.show(null);
   }
 
   // Leave every screen (the performance test starts its own flight).
-  leave() { $('panel').classList.remove('sheet'); $('tabs').style.display = ''; document.body.classList.remove('sheetOpen'); this.stopOrbit(); this.show(null); }
+  leave() { $('panel').classList.remove('sheet'); $('tabs').style.display = ''; document.body.classList.remove('sheetOpen'); this.wake(); this.show(null); }
 
   openPause() {
     if (!this.h.running() || this.screen) return;
@@ -153,33 +165,33 @@ export class Menu {
     else if (p === 'home') this.goHome();
   }
 
-  // Home background: a slow circle around the Valley of Mexico, looking toward the volcanoes.
-  private orbit() {
-    this.stopOrbit();
-    const v = this.h.viewer, center = Cesium.Cartesian3.fromDegrees(-98.85, 19.25, 2600);
-    v.scene.screenSpaceCameraController.enableInputs = false; v.entities.show = false; // no airport labels behind the title
-    let hdg = 110, last = performance.now();
-    const tick = () => {
-      const now = performance.now(); hdg = (hdg + (now - last) / 1000 * 0.8) % 360; last = now;
-      v.camera.lookAt(center, new Cesium.HeadingPitchRange(Cesium.Math.toRadians(hdg), Cesium.Math.toRadians(-12), 30000));
-    };
-    this.orbitOff = v.scene.preRender.addEventListener(tick);
-  }
-  private stopOrbit() {
-    if (!this.orbitOff) return;
-    this.orbitOff(); this.orbitOff = null;
-    const v = this.h.viewer; v.entities.show = true;
-    v.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
-    if (!this.h.running()) v.scene.screenSpaceCameraController.enableInputs = true; // a flight sets its own camera inputs
+  // The home screen shows a picture taken in the game (index.html #boot). Behind it the globe waits at the chosen airport, almost idle.
+  private rest() { frameCap.idle = true; this.h.viewer.scene.screenSpaceCameraController.enableInputs = false; this.flyToAirport(0); }
+  private wake() {
+    if (!frameCap.idle) return;
+    frameCap.idle = false;
+    if (!this.h.running()) this.h.viewer.scene.screenSpaceCameraController.enableInputs = true; // a flight sets its own camera inputs
   }
 
   private airport() { const icao = $<HTMLSelectElement>('airport').value; return this.h.airports.find(a => a.icao === icao) ?? this.h.airports[0]; }
-  private flyToAirport() {
+  private flyToAirport(duration = 2.2) {
     const a = this.airport(), v = this.h.viewer;
     v.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
     // 7 km up, looking north 40 degrees down: the airport sits in the middle of the free space right of the panel.
     v.camera.flyTo({ destination: Cesium.Cartesian3.fromDegrees(a.lon - 0.03, a.lat - 0.075, a.elevM + 7000),
-      orientation: { heading: 0, pitch: Cesium.Math.toRadians(-40), roll: 0 }, duration: 2.2 });
+      orientation: { heading: 0, pitch: Cesium.Math.toRadians(-40), roll: 0 }, duration });
+  }
+
+  // Card after a landing or a crash. A landing card closes by itself, so you can taxi on.
+  private cardTimer = 0;
+  result(r: { title: string; score?: number; lines: [string, string][]; crash?: boolean }) {
+    const el = $('result'), stars = r.score === undefined ? 0 : r.score >= 90 ? 3 : r.score >= 70 ? 2 : r.score >= 45 ? 1 : 0;
+    el.className = 'on' + (r.crash ? ' crash' : '');
+    el.innerHTML = (r.crash ? '' : `<div class="stars" aria-label="${stars} of 3 stars">${'★★★'.split('').map((c, i) => `<i class="${i < stars ? 'on' : ''}">${c}</i>`).join('')}</div>`) +
+      `<h2>${esc(r.title)}</h2>` + r.lines.map(([k, v]) => `<div class="ln"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('') +
+      `<div class="bt"><button class="btn pri" data-r="again">Fly again</button><button class="btn" data-r="${r.crash ? 'home' : 'close'}">${r.crash ? 'Main menu' : 'Continue'}</button></div>`;
+    el.querySelectorAll<HTMLButtonElement>('[data-r]').forEach(b => { b.onclick = () => { el.classList.remove('on'); if (b.dataset.r === 'again') this.h.restart(); if (b.dataset.r === 'home') this.goHome(); }; });
+    clearTimeout(this.cardTimer); if (!r.crash) this.cardTimer = window.setTimeout(() => el.classList.remove('on'), 15000);
   }
 
   private save() { localStorage.setItem('setup', JSON.stringify(this.setup)); }
@@ -210,13 +222,16 @@ export class Menu {
 
   private renderAirports() {
     const cur = this.airport(), q = this.query;
-    const list = q ? this.h.airports.filter(a => [a.icao, a.iata, a.city, a.name].some(s => s && norm(s).includes(q))).slice(0, 30)
-      : [cur, ...this.h.featured.map(i => this.h.airports.find(a => a.icao === i)!).filter(a => a && a !== cur)];
+    const list = q ? this.h.airports.filter(a => [a.icao, a.iata, a.city, a.name, countryName(a.country)].some(s => s && norm(s).includes(q))).slice(0, 40)
+      : this.country ? this.h.airports.filter(a => a.country === this.country)
+      : [cur, ...Object.keys(SUGGESTED).map(i => this.h.airports.find(a => a.icao === i)!).filter(a => a && a !== cur)];
     const box = $('suApts'); box.textContent = '';
     if (!list.length) { box.innerHTML = '<span class="cap" style="padding:8px">No airport found</span>'; return; }
     for (const a of list) {
       const b = document.createElement('button'); b.className = 'apt' + (a === cur ? ' on' : '');
-      b.innerHTML = `<b>${esc(a.icao)}</b><span>${esc(a.city)} · ${esc(a.name)}</span>`;
+      const live = SUGGESTED[a.icao];
+      b.innerHTML = `<b>${esc(a.iata || a.icao)}</b><span><i>${esc(a.city || a.name)}</i>${esc(a.country === 'MX' ? a.name : `${countryName(a.country)} · ${a.name}`)}</span>` +
+        (live && live !== 'few' ? `<em class="${live}" title="Aircraft seen by live tracking around this airport">${live === 'strong' ? 'Busy live traffic' : 'Live traffic'}</em>` : '');
       b.onclick = () => {
         const sel = $<HTMLSelectElement>('airport'); if (sel.value === a.icao) return;
         sel.value = a.icao; fire('airport'); this.renderSetup(); this.flyToAirport();
@@ -292,7 +307,7 @@ export class Menu {
       let most = 1, calm = 0;
       const off = g.tileLoadProgressEvent.addEventListener((q: number) => { most = Math.max(most, q); progress(1 - q / most); });
       const iv = setInterval(() => {
-        calm = g.tilesLoaded ? calm + 1 : 0;
+        calm = (g.show ? g.tilesLoaded : true) && tilesIdle() ? calm + 1 : 0;
         if (calm >= 2) finish();
       }, 250);
       const to = setTimeout(() => finish(), 15000);
@@ -305,21 +320,21 @@ export class Menu {
 <button id="menuBtn" aria-label="Menu">${icon('<path d="M4 7h16M4 12h16M4 17h16"/>').replace('<svg', '<svg width="22" height="22"')}</button>
 <div id="sheetDim"></div>
 <div id="home" class="scr">
-  <div class="brand"><div class="logo">CIELO <i>MX</i></div><p>Fly Mexico with real weather and live traffic.</p></div>
+  <div class="brand"><div class="logo">CIELO <i>MX</i></div><p>Fly Mexico and the world with real weather and live traffic.</p></div>
   <div class="tiles">
     <button class="tile" data-go="free" style="background-image:url('${imgOf('c172')}')"><div class="t"><b>Free Flight</b><span>Choose a plane, an airport and the sky</span></div></button>
     <button class="tile" data-go="along" style="background-image:url('${imgOf('a320')}')"><div class="t"><b>Fly Alongside</b><span>Fly next to a real airliner, live</span></div></button>
     <button class="tile" data-go="log">${icon('<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11M9 8h6"/>')}<div class="t"><b>Logbook</b><span>Your flights and landings</span></div></button>
     <button class="tile" data-go="set">${icon('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>')}<div class="t"><b>Settings</b><span>Quality, sound and controls</span></div></button>
   </div>
-  <div class="foot">Weather: aviationweather.gov, Open-Meteo · Traffic: adsb.lol · Map data © OpenStreetMap contributors</div>
+  <div class="foot">Weather: aviationweather.gov, <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0) · Traffic: <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (<a href="https://opendatacommons.org/licenses/odbl/1.0/" target="_blank" rel="noopener">ODbL</a>) · Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>
 </div>
 <div id="setup" class="scr">
   <div class="side">
     <header><button class="back" data-back aria-label="Back">${BACK}</button><h2>Free Flight</h2></header>
     <div class="body">
       <div class="sect"><span class="cap">Aircraft</span><button class="acCard" id="suAc"></button></div>
-      <div class="sect"><span class="cap">Departure</span><input class="search" id="suSearch" placeholder="Search airport, city or code" autocomplete="off" spellcheck="false"><div class="apts" id="suApts"></div></div>
+      <div class="sect"><span class="cap">Departure</span><select class="search" id="suCountry" aria-label="Country"></select><input class="search" id="suSearch" placeholder="Search airport, city, country or code" autocomplete="off" spellcheck="false"><div class="apts" id="suApts"></div></div>
       <div class="sect"><span class="cap">Runway</span><div class="chips" id="suRwy"></div></div>
       <div class="sect"><span class="cap">Start</span><div class="chips" id="suStart"></div></div>
       <div class="sect"><span class="cap">Time of day</span><div class="chips" id="suTime"></div></div>
