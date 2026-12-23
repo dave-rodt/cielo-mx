@@ -136,7 +136,13 @@
       align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
     #notice div { max-width: 460px; } #notice input { width: 100%; font-size: 16px; padding: 8px; margin: 8px 0; box-sizing: border-box; }
     #notice button { font-size: 16px; padding: 8px 16px; }
-  </style>
+      #atc { width: fit-content; max-width: min(560px, 60vw); margin: 6px auto 0; white-space: pre-line; text-align: center; font: 13px/1.45 system-ui; color: #dff3e4; background: rgba(10,16,24,.72); border-radius: 8px; padding: 6px 12px; }
+    #atc:empty, body.menu #atc { display: none; }
+    #perf { display: none; position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 94vw; overflow: auto; background: rgba(10,16,24,.94); color: #fff; border-radius: 12px; padding: 16px 20px; z-index: 50; }
+    #perf pre { font: 13px/1.6 ui-monospace, Menlo, monospace; margin: 0 0 10px; }
+    #perf button { padding: 10px 16px; border: 0; border-radius: 8px; background: #2f6fd0; color: #fff; font: 600 14px system-ui; }
+    #perf button[hidden] { display: none; }
+</style>
 </head>
 <body>
   <div id="globe"></div>
@@ -195,6 +201,8 @@
       <label>Quality</label><select id="preset"></select>
       <label>Sound volume</label><input id="volume" type="range" min="0" max="1" step="0.05" value="0.7">
       <label class="chk"><input type="checkbox" id="assist" checked> Assists: auto-trim and bank assist</label>
+      <label class="chk"><input type="checkbox" id="radio" checked> Tower radio (simulated, spoken)</label>
+      <label>Performance test (about 1 minute)</label><button id="perfRun" class="alt">Test this device</button>
       <label class="chk"><input type="checkbox" id="dynRes" checked> Lower resolution automatically when slow</label>
       <label>Keys and controller</label>
       <div id="bindings"></div>
@@ -215,7 +223,8 @@
       <button id="tfcAlong" class="alt">Fly alongside</button>
     </div>
   </div>
-  <div id="hud"><canvas id="pfd"></canvas><div id="hudInfo"><div id="hudTop"><div id="hudWarn"></div><div id="hudMsg"></div></div><p></p></div></div>
+  <div id="hud"><canvas id="pfd"></canvas><div id="hudInfo"><div id="hudTop"><div id="hudWarn"></div><div id="hudMsg"></div><div id="atc" aria-live="polite"></div></div><p></p></div></div>
+  <div id="perf"><pre id="perfText"></pre><button id="perfUse" hidden></button> <button id="perfDone" hidden>Close</button></div>
   <div id="windowFrame"><div></div></div>
   <div id="touch"></div>
   <div id="notice"><div>

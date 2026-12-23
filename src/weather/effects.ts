@@ -59,7 +59,7 @@ export class WeatherFx {
   count = 0;
 
   constructor(private viewer: Cesium.Viewer) {
-    this.clouds = viewer.scene.primitives.add(new Cesium.BillboardCollection({ scene: viewer.scene, blendOption: Cesium.BlendOption.TRANSLUCENT }));
+    this.clouds = viewer.scene.primitives.add(new Cesium.BillboardCollection({ scene: viewer.scene, blendOption: Cesium.BlendOption.OPAQUE_AND_TRANSLUCENT })); // TRANSLUCENT alone writes depth for see-through pixels, and nearer sprites cut hard-edged holes in the ones behind
     this.whiteout = viewer.scene.primitives.add(new Cesium.Primitive({ asynchronous: false, show: false,
       geometryInstances: new Cesium.GeometryInstance({ id: 'whiteout', geometry: new Cesium.EllipsoidGeometry({ radii: new Cesium.Cartesian3(60, 60, 60), vertexFormat: Cesium.PerInstanceColorAppearance.FLAT_VERTEX_FORMAT }),
         attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(Cesium.Color.WHITE) } }),

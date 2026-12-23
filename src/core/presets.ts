@@ -6,7 +6,7 @@ export interface Preset {
   label: string;
   tileCacheSize: number;      // max terrain/imagery tiles kept in memory
   maxScreenSpaceError: number; // higher = coarser tiles = less memory and GPU work
-  resolutionScale: number;    // render scale vs the browser's recommended resolution
+  resolutionScale: number;    // most device pixels drawn per CSS pixel, see renderScale (Retina Macs and iPads have 2)
   msaa: number;               // multisample anti-aliasing samples (Cesium's default is 4, costly on integrated GPUs; 1 = off)
   fpsCap: number;             // most frames drawn per second (0 = no cap). A steady 30 looks smoother than a swinging 35-50, and keeps the iPad cooler.
   cloudRadiusM: number;       // clouds are drawn within this distance of the aircraft
@@ -21,8 +21,11 @@ export interface Preset {
   buildings: boolean;         // Cesium OSM Buildings (3D blocks from OpenStreetMap) where the Google tiles are off
 }
 export const PRESETS: Record<PresetName, Preset> = {
-  low:    { label: 'Low',    tileCacheSize: 60,  maxScreenSpaceError: 6,   resolutionScale: 0.7, msaa: 1, fpsCap: 30, cloudRadiusM: 7000, cloudMax: 30, trafficMax: 30, water: false, cityLights: false, shadows: false, glare: false, grade: false, tiles: false, buildings: false },
-  medium: { label: 'Medium', tileCacheSize: 150, maxScreenSpaceError: 2,   resolutionScale: 1,   msaa: 2, fpsCap: 30, cloudRadiusM: 12000, cloudMax: 80, trafficMax: 60, water: true, cityLights: true, shadows: false, glare: false, grade: false, tiles: false, buildings: true },
-  high:   { label: 'High',   tileCacheSize: 400, maxScreenSpaceError: 1.5, resolutionScale: 1,   msaa: 4, fpsCap: 0,   cloudRadiusM: 18000, cloudMax: 150, trafficMax: 100, water: true, cityLights: true, shadows: true, glare: true, grade: true, tiles: true, buildings: true },
+  low:    { label: 'Low',    tileCacheSize: 60,  maxScreenSpaceError: 6,   resolutionScale: 0.8, msaa: 1, fpsCap: 30, cloudRadiusM: 7000, cloudMax: 30, trafficMax: 30, water: false, cityLights: false, shadows: false, glare: false, grade: false, tiles: false, buildings: false },
+  medium: { label: 'Medium', tileCacheSize: 150, maxScreenSpaceError: 2,   resolutionScale: 1.5,   msaa: 2, fpsCap: 30, cloudRadiusM: 12000, cloudMax: 80, trafficMax: 60, water: true, cityLights: true, shadows: false, glare: false, grade: false, tiles: false, buildings: true },
+  high:   { label: 'High',   tileCacheSize: 400, maxScreenSpaceError: 1.5, resolutionScale: 2,   msaa: 4, fpsCap: 0,   cloudRadiusM: 18000, cloudMax: 150, trafficMax: 100, water: true, cityLights: true, shadows: true, glare: true, grade: true, tiles: true, buildings: true },
 };
+// Cesium's resolutionScale for a preset on this screen. By default Cesium draws 1 pixel per CSS pixel and stretches the picture, which
+// is a quarter of a Retina screen's pixels (CesiumWidget.js configurePixelRatio). Never more than the screen has.
+export const renderScale = (p: Preset, dpr: number) => Math.min(p.resolutionScale, Math.max(1, dpr || 1));
 export const DEFAULT_PRESET: PresetName = 'medium';

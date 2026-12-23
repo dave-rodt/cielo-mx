@@ -1,7 +1,7 @@
 import { clamp } from '../flight/math';
 import type { ControlInput } from '../flight/model';
 
-export type Action = 'gear' | 'flapsDown' | 'flapsUp' | 'camera' | 'pause' | 'restart' | 'trim' | 'exit' | 'mute' | 'ap' | 'menu'
+export type Action = 'gear' | 'flapsDown' | 'flapsUp' | 'camera' | 'pause' | 'restart' | 'trim' | 'exit' | 'mute' | 'ap' | 'app' | 'menu'
   | 'hdgLeft' | 'hdgRight' | 'altUp' | 'altDown' | 'spdUp' | 'spdDown';
 type Held = 'pitchDown' | 'pitchUp' | 'rollLeft' | 'rollRight' | 'yawLeft' | 'yawRight' | 'throttleUp' | 'throttleDown' | 'brake';
 export type Binding = Action | Held;
@@ -12,13 +12,13 @@ export const DEFAULT_KEYS: Record<Binding, string> = {
   pitchDown: 'ArrowUp', pitchUp: 'ArrowDown', rollLeft: 'ArrowLeft', rollRight: 'ArrowRight', yawLeft: 'KeyA', yawRight: 'KeyD',
   throttleUp: 'KeyW', throttleDown: 'KeyS', brake: 'KeyB',
   gear: 'KeyG', flapsDown: 'KeyF', flapsUp: 'KeyV', camera: 'KeyC', pause: 'KeyP', restart: 'KeyR', trim: 'KeyT', exit: 'Escape', mute: 'KeyM', menu: 'KeyH',
-  ap: 'KeyZ', hdgLeft: 'BracketLeft', hdgRight: 'BracketRight', altDown: 'Minus', altUp: 'Equal', spdDown: 'Digit9', spdUp: 'Digit0',
+  ap: 'KeyZ', app: 'KeyL', hdgLeft: 'BracketLeft', hdgRight: 'BracketRight', altDown: 'Minus', altUp: 'Equal', spdDown: 'Digit9', spdUp: 'Digit0',
 };
 export const BINDING_LABELS: Record<Binding, string> = {
   pitchDown: 'Nose down', pitchUp: 'Nose up (pull)', rollLeft: 'Roll left', rollRight: 'Roll right', yawLeft: 'Rudder left', yawRight: 'Rudder right',
   throttleUp: 'Throttle up', throttleDown: 'Throttle down', brake: 'Brakes (hold)', gear: 'Gear', flapsDown: 'Flaps down', flapsUp: 'Flaps up',
   camera: 'Change camera', pause: 'Pause', restart: 'Restart', trim: 'Auto-trim and bank assist', exit: 'Pause menu', mute: 'Sound on/off', menu: 'Menu show/hide',
-  ap: 'Autopilot on/off', hdgLeft: 'Autopilot heading -5°', hdgRight: 'Autopilot heading +5°', altDown: 'Autopilot altitude -500 ft', altUp: 'Autopilot altitude +500 ft',
+  ap: 'Autopilot on/off', app: 'ILS approach and autoland', hdgLeft: 'Autopilot heading -5°', hdgRight: 'Autopilot heading +5°', altDown: 'Autopilot altitude -500 ft', altUp: 'Autopilot altitude +500 ft',
   spdDown: 'Autopilot speed -5 kt', spdUp: 'Autopilot speed +5 kt',
 };
 

@@ -360,7 +360,7 @@ Simplifications (known): no fuel burn, no wind or turbulence (Phase 3), flat gro
 ## Measurements
 | Device | Preset | FPS | Memory | Date |
 |---|---|---|---|---|
-| (none yet) | | | | |
+| Mac M5, 1440x900 at 2x (headless Chrome, real GPU) | Low / Medium / High | 60 / 60 / 56 (slowest 5%: 56 / 56 / 42) | 181 / 175 / 513 MB JS heap | 2026-12-23 |
 
 ## Phase C: look pass (High only)
 - `GRADE` post stage in `src/globe/globe.ts` (preset field `grade`): bloom on bright pixels, mild tone curve, saturation 1.08, vignette. One full-screen pass.
@@ -416,3 +416,25 @@ Simplifications (known): no fuel burn, no wind or turbulence (Phase 3), flat gro
 - Checked headless: share link with a takeoff 10 minutes ago starts the estimate beside the A320 at FL200; a fake live report 2 km away switches without moving the follower, 10 km away moves it. 117 tests pass. Not checked: a real switch from estimate to live.
 - Test steps (Mac or iPad): Fly Alongside, flight Y4 1407, takeoff time 10 minutes before now in Mazatlán time (one hour behind Mexico City), Fly alongside. Expect the ESTIMATED line in the status and the HUD.
 - Fly Alongside shows a "Look it up on FlightAware" link for the typed flight (opens flightaware.com/live/flight/VOI1407). The person reads the departure time and types it. FlightAware's terms allow only human browsing, so the game does not read the page itself. Automatic takeoff time would need AeroAPI (Personal tier, free up to US$5 a month, needs an account).
+
+## Sharper picture, live A320 screens, ILS and autoland, radio (2026-12-23, built)
+- Sharpness: Cesium drew 1 pixel per CSS pixel, a quarter of a Retina screen's pixels. Presets now draw up to 0.8 (Low), 1.5 (Medium) and 2 (High) device pixels per CSS pixel.
+- The automatic resolution used the average frame time, so loading hitches took a fast Mac on Medium down to 720x450. It now uses the median frame.
+- Haze on the Google tiles and OSM buildings was mixed in linear light and looked several times too thick. It now matches the globe.
+- Sky: no green band at the horizon. Clouds: no hard-edged holes.
+- City lights: 30% strength at most. At full strength they covered big cities with a flat gray slab.
+- Known limits: the sky goes black right at sunset instead of fading through twilight (Cesium's sky), and cities have no single street lights at night.
+- Performance test: Settings, "Test this device" (about 1 minute). It flies the same approach on each preset with no frame cap, shows the results and offers the best preset. Settings are put back at the end.
+- A320 cockpit: live flight, navigation, engine and systems displays (`src/globe/glass.ts`). They show only what the simulator models.
+- ILS (L key or the ILS button): guidance to the runway ahead, within 25 NM and 35 degrees. ESTIMATED: OurAirports has no ILS data, so every runway gets a straight 3 degree path. The A320 lands and brakes by itself, the C172's autopilot hands over at 200 ft, the P-51D shows only the needles. The pilot still sets gear and flaps.
+- Radio: scripted tower calls with the browser's voices and a text line, labeled simulated (`src/audio/atc.ts`). Switch in Settings. Off during Fly Alongside.
+- A skip of under 3 s at touchdown no longer counts as a second landing.
+- Checked: 129 tests (autoland at MMMZ, MMMX and MMGL, with up to 14 kt of wind); one full autoland in the running app with a 12 kt crosswind (228 fpm, 1.5 m off center); pictures of Low, Medium and High.
+- Not checked: a real iPad, the HD 530 PC, the sound of the voices, autoland in gusts or turbulence.
+- Y4 1407 on 2026-12-20: not known whether the follow worked. The switch from estimated to live position is still unconfirmed on a real flight.
+
+### Test steps (Mac, then iPad)
+1. Settings, "Test this device". Note the three lines, then press "Use ...".
+2. Free Flight, A320, Mazatlán, 5 NM final. Press L (iPad: ILS). It lands by itself. Listen for the tower.
+3. Press C for the cockpit: the screens move with the aircraft.
+4. Take off again from the runway: the tower clears you for takeoff.

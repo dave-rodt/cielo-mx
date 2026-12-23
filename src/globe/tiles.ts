@@ -14,8 +14,10 @@ let fogShader: Cesium.CustomShader | null = null;
 const FOG_FS = `
 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
   float s = length(fsInput.attributes.positionEC) * u_invVis;
-  vec3 c = material.diffuse * u_day;
-  material.diffuse = mix(c, u_fog, clamp(1.0 - exp(-3.912 * s * s), 0.0, 1.0));
+  // Colors here are linear light; Cesium turns them into screen colors after this. The globe mixes its fog in screen colors, so do the
+  // same: mixed in linear light a thin haze looks several times thicker.
+  vec3 c = czm_linearToSrgb(material.diffuse * u_day);
+  material.diffuse = czm_srgbToLinear(mix(c, u_fog, clamp(1.0 - exp(-3.912 * s * s), 0.0, 1.0)));
 }`;
 const look = { invVis: 0, fog: new Cesium.Cartesian3(0.8, 0.82, 0.85), day: 1 };
 export function setTileLook(invVis: number, fog: Cesium.Cartesian3, day: number) {
@@ -35,8 +37,8 @@ const BLD_FS = `
 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
   float s = length(fsInput.attributes.positionEC) * u_invVis;
   float sun = max(dot(normalize(fsInput.attributes.normalEC), czm_lightDirectionEC), 0.0);
-  vec3 c = material.diffuse * u_day * (0.6 + 0.5 * sun);
-  material.diffuse = mix(c, u_fog, clamp(1.0 - exp(-3.912 * s * s), 0.0, 1.0));
+  vec3 c = czm_linearToSrgb(material.diffuse * u_day * (0.6 + 0.5 * sun)); // fog in screen colors, as above
+  material.diffuse = czm_srgbToLinear(mix(c, u_fog, clamp(1.0 - exp(-3.912 * s * s), 0.0, 1.0)));
 }`;
 const BLD_STYLE = new Cesium.Cesium3DTileStyle({ color: { conditions: [
   ["Boolean(${feature['cesium#color']})", "color(${feature['cesium#color']})"],

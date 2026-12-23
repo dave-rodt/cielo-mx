@@ -54,7 +54,7 @@ export function mountTouchUI(root: HTMLElement, controls: Controls, apOn: () => 
   brake.onclick = null; brake.onpointerdown = () => { controls.setBrake(true); brake.classList.add('lit'); };
   brake.onpointerup = brake.onpointerleave = brake.onpointercancel = () => { controls.setBrake(false); brake.classList.remove('lit'); };
   const sy = group('systems');
-  act('AP', 'Z', 'ap', sy, 'ap'); act('Camera', 'C', 'camera', sy); act('Trim', 'T', 'trim', sy); act('Sound', 'M', 'mute', sy, 'sound');
+  act('AP', 'Z', 'ap', sy, 'ap'); act('ILS', 'L', 'app', sy, 'app'); act('Camera', 'C', 'camera', sy); act('Trim', 'T', 'trim', sy); act('Sound', 'M', 'mute', sy, 'sound');
   // Pause, Restart, Free cam and Tilt sit in a column on the right edge, above the stick, so they stay off the aircraft.
   const sm = group('sim', $('side'));
   act('Pause', 'P', 'pause', sm); act('Restart', 'R', 'restart', sm); act('Free cam', 'Esc', 'exit', sm);

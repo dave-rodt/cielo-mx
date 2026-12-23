@@ -136,6 +136,9 @@ export class Menu {
     this.stopOrbit(); this.show(null);
   }
 
+  // Leave every screen (the performance test starts its own flight).
+  leave() { $('panel').classList.remove('sheet'); $('tabs').style.display = ''; document.body.classList.remove('sheetOpen'); this.stopOrbit(); this.show(null); }
+
   openPause() {
     if (!this.h.running() || this.screen) return;
     this.wasPaused = this.h.paused(); this.h.setPaused(true);

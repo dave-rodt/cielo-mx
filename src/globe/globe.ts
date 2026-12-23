@@ -1,6 +1,6 @@
 import * as Cesium from 'cesium';
 import { AIRPORTS, type Airport, type Runway, type RunwayEnd } from '../data/airports';
-import { PRESETS, type PresetName } from '../core/presets';
+import { PRESETS, renderScale, type PresetName } from '../core/presets';
 import { bearingDeg, destination } from './geo';
 import { RunwayView } from './runway';
 import { setGoogleTiles, setOsmBuildings, tilesReady, tilesIdle, groundAt, seedGround } from './tiles';
@@ -29,6 +29,10 @@ export function createViewer(container: string): Cesium.Viewer {
   terrain.errorEvent.addEventListener(() => { viewer.scene.terrainProvider = new Cesium.EllipsoidTerrainProvider(); });
   startRenderLoop(viewer);
   viewer.scene.globe.depthTestAgainstTerrain = true;
+  // Cesium's default sky has a green-yellow band at the horizon. Less blue scattering and less haze (Mie) make it pale blue
+  // to white, as in clear air. Taste values, compared side by side; defaults in SkyAtmosphere.js: (5.5, 13, 28.4)e-6 and 21e-6.
+  const sky = viewer.scene.skyAtmosphere;
+  if (sky) { sky.atmosphereRayleighCoefficient = new Cesium.Cartesian3(5.5e-6, 11e-6, 22.4e-6); sky.atmosphereMieCoefficient = new Cesium.Cartesian3(12e-6, 12e-6, 12e-6); }
   // An imagery layer that fails to load (offline, no access) never becomes ready, and Cesium then draws no globe tiles at all
   // (seen headless, Cesium 1.148): remove it. Without imagery the globe shows its base color, a dull green-brown reads as ground.
   imagery.errorEvent.addEventListener(() => { viewer.imageryLayers.remove(imagery); viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#4a5440'); });
@@ -42,34 +46,37 @@ export function createViewer(container: string): Cesium.Viewer {
 // can miss a refresh and wait for the next (a 50 ms frame). This loop draws on the first refresh that comes at least
 // (1/cap - 4 ms) after the last drawn frame: 30 fps is every 2nd refresh at 60 Hz and every 4th at 120 Hz.
 let fpsCap = 0;
+export const frameCap = { on: true }; // off during the performance test
 // Raised before each frame, before Cesium's clock tick. Code that moves things the camera follows must run here: Cesium points
 // the orbit and tracked-entity cameras during the clock tick (CesiumWidget._onTick), before scene.preUpdate, so moving the
 // aircraft in preUpdate left those cameras aiming at last frame's position.
 export const beforeFrame = new Cesium.Event<() => void>();
-// Dynamic resolution: when frames come late for 2 s, draw fewer pixels (resolutionScale down 0.1, to half the preset's value);
-// when they are on time for 10 s, try one step up again. A step up that makes frames late again waits 60 s before the next try,
+// Dynamic resolution: when most frames of a 2 s window come late, draw fewer pixels (resolutionScale down 10%, to half the preset's
+// value); when they are on time for 10 s, try one step up again. It looks at the median frame, not the average: a few long frames while
+// scenery loads are CPU work that fewer pixels do not fix (the average took a fast Mac on Medium down to half resolution).
+// A step up that makes frames late again waits 60 s before the next try,
 // so it does not flip back and forth. Cheap devices keep their frame rate; fast ones keep full sharpness.
 export const dynRes = { on: true, base: 1, scale: 1, lastChange: 0, lastUpFailed: 0, upAt: -1 };
-function adjustResolution(viewer: Cesium.Viewer, avgMs: number, now: number) {
-  const budget = 1000 / (fpsCap || 60), d = dynRes;
+function adjustResolution(viewer: Cesium.Viewer, midMs: number, now: number) {
+  const budget = 1000 / ((frameCap.on && fpsCap) || 60), d = dynRes, step = d.base * 0.1;
   if (!d.on) { if (d.scale !== d.base) viewer.resolutionScale = d.scale = d.base; return; }
-  if (avgMs > budget * 1.15 && d.scale > d.base * 0.5 + 0.01) {
+  if (midMs > budget * 1.15 && d.scale > d.base * 0.5 + 0.01) {
     if (d.upAt > 0 && now - d.upAt < 4000) d.lastUpFailed = now; // the last step up was too much
-    d.scale = Math.max(d.base * 0.5, d.scale - 0.1); d.lastChange = now; d.upAt = -1;
-  } else if (avgMs < budget * 1.05 && d.scale < d.base - 0.01 && now - d.lastChange > 10000 && now - d.lastUpFailed > 60000) {
-    d.scale = Math.min(d.base, d.scale + 0.1); d.lastChange = now; d.upAt = now;
+    d.scale = Math.max(d.base * 0.5, d.scale - step); d.lastChange = now; d.upAt = -1;
+  } else if (midMs < budget * 1.05 && d.scale < d.base - 0.01 && now - d.lastChange > 10000 && now - d.lastUpFailed > 60000) {
+    d.scale = Math.min(d.base, d.scale + step); d.lastChange = now; d.upAt = now;
   } else return;
   viewer.resolutionScale = d.scale;
 }
 
 function startRenderLoop(viewer: Cesium.Viewer) {
-  let last = -1e9, winStart = 0, frames = 0;
+  let last = -1e9, winStart = 0, gaps: number[] = [];
   const loop = (t: number) => {
     if (viewer.isDestroyed()) return;
-    if (!fpsCap || t - last >= 1000 / fpsCap - 4) {
-      // Average frame interval over 2 s windows (hidden tabs pause requestAnimationFrame, so skip windows longer than 4 s).
-      frames++;
-      if (t - winStart >= 2000) { if (t - winStart < 4000 && frames > 1) adjustResolution(viewer, (t - winStart) / frames, t); winStart = t; frames = 0; }
+    if (!fpsCap || !frameCap.on || t - last >= 1000 / fpsCap - 4) {
+      // Median frame interval over 2 s windows (hidden tabs pause requestAnimationFrame, so skip windows longer than 4 s).
+      gaps.push(t - last);
+      if (t - winStart >= 2000) { if (t - winStart < 4000) adjustResolution(viewer, gaps.sort((a, b) => a - b)[gaps.length >> 1], t); winStart = t; gaps = []; }
       last = t;
       try { beforeFrame.raiseEvent(); viewer.resize(); viewer.render(); }
       catch (e) { viewer.cesiumWidget.showErrorPanel('An error occurred while rendering. Rendering has stopped.', undefined, String((e as Error)?.stack ?? e)); return; }
@@ -100,7 +107,8 @@ function setCityLights(viewer: Cesium.Viewer, on: boolean) {
 // sun at the aircraft, so the night side is not lit separately when the whole Earth is in view; a per-pixel fade needs a custom shader.
 let nightAlpha = 0;
 export function setCityLightsSun(sunElevDeg: number) {
-  nightAlpha = Math.min(1, Math.max(0, (2 - sunElevDeg) / 6));
+  // At most 30%: the picture has one dot per 500 m, so at full strength a big city became a flat gray slab over its streets.
+  nightAlpha = 0.3 * Math.min(1, Math.max(0, (2 - sunElevDeg) / 6));
   if (nightLayer) nightLayer.alpha = nightAlpha;
 }
 
@@ -157,7 +165,7 @@ in vec2 v_textureCoordinates;
 void main() {
   vec2 uv = v_textureCoordinates;
   vec3 c = texture(colorTexture, uv).rgb;
-  vec2 px = 1.0 / czm_viewport.zw;
+  vec2 px = czm_pixelRatio / czm_viewport.zw; // the glow keeps its size on Retina screens
   vec3 b = vec3(0.0);
   for (int i = 0; i < 12; i++) {
     float a = float(i) * 0.5236;
@@ -185,7 +193,7 @@ export function applyPreset(viewer: Cesium.Viewer, name: PresetName) {
   setCityLights(viewer, p.cityLights);
   viewer.scene.globe.tileCacheSize = p.tileCacheSize;
   viewer.scene.globe.maximumScreenSpaceError = p.maxScreenSpaceError;
-  viewer.resolutionScale = dynRes.base = dynRes.scale = p.resolutionScale; dynRes.lastChange = performance.now();
+  viewer.resolutionScale = dynRes.base = dynRes.scale = renderScale(p, devicePixelRatio); dynRes.lastChange = performance.now();
   viewer.scene.msaaSamples = p.msaa; // Cesium clamps this to what the GPU supports
   viewer.scene.globe.showWaterEffect = p.water;
   // Sun shadows (https://cesium.com/learn/cesiumjs/ref-doc/ShadowMap.html). Only the aircraft casts them (its 3D model, or the placeholder

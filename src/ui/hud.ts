@@ -3,6 +3,7 @@ import { eulerFromQ } from '../flight/math';
 import type { TurbResult } from '../weather/turbulence';
 import type { Autopilot } from '../flight/autopilot';
 import { stallIasKt } from '../flight/aircraft';
+import { deviation } from '../flight/ils';
 
 // Wind from direction and speed, from the north/east components of the air mass velocity (m/s).
 const windFrom = (n: number, e: number) => { const sp = Math.hypot(n, e) * 1.94384; return sp < 0.5 ? 'CALM' : `${String(Math.round(((Math.atan2(-e, -n) * 180 / Math.PI) + 360) % 360) || 360).padStart(3, '0')}/${sp.toFixed(0)}kt`; };
@@ -83,7 +84,7 @@ export class Hud {
     this.set('TURB est.', o.turb.level.toUpperCase(), o.turb.level === 'none' ? '' : 'warn');
     this.set('TRIM', o.autoTrim ? 'ON' : 'OFF');
     this.set('CAM', o.camera.toUpperCase());
-    this.set('AP', o.ap.on ? [o.ap.hdg !== null ? 'H' + String(Math.round(hdg360(o.ap.hdg)) || 360).padStart(3, '0') : '',
+    this.set('AP', o.ap.app ? `ILS${o.ap.gsOn ? ' LOC G/S' : ' LOC'}` : o.ap.on ? [o.ap.hdg !== null ? 'H' + String(Math.round(hdg360(o.ap.hdg)) || 360).padStart(3, '0') : '',
       o.ap.alt !== null ? Math.round(o.ap.alt * FT / 100) * 100 + '' : '', o.ap.spd !== null ? Math.round(o.ap.spd * KT) + 'kt' : ''].filter(Boolean).join(' ') : 'OFF', o.ap.on ? 'ap' : '');
     const extra = [o.turb.parts.length ? 'Turbulence: ' + o.turb.parts.slice(0, 2).map(p => p.name).join(', ') : '', o.extra?.() ?? ''].filter(Boolean).join('\n');
     const x = this.info.lastElementChild!; if (x.textContent !== extra) x.textContent = extra;
@@ -107,6 +108,7 @@ export class Pfd {
   draw(m: FlightModel, e: { theta: number; phi: number; psi: number }, ap: Autopilot) {
     const c = this.c;
     this.drawAdi(e.theta, e.phi);
+    if (ap.ils) needles(c, ADI.cx, ADI.cy, ADI.r, deviation(ap.ils, m.lat * DEG, m.lon * DEG, m.h + m.mslOffset));
     const v = m.out, ias = v.ias * KT, alt = (m.h + m.mslOffset) * FT;
     // Speed tape: 2 px per knot, ticks every 5 kt, numbers every 10.
     this.tape(SPD.x, SPD.w, ias, 2, 5, 10, 'right', ap.spd !== null ? ap.spd * KT : null, b => {
@@ -172,6 +174,16 @@ export class Pfd {
   }
 
   private drawAdi(theta: number, phi: number) { adi(this.c, ADI.cx, ADI.cy, ADI.r, theta, phi); }
+}
+
+// ILS-style needles over the horizon: magenta diamonds on two dotted scales. Lateral at the bottom, glide path at the right. The diamond
+// shows where the path is: diamond left means fly left. Full scale 2.5 degrees sideways and 0.7 degrees up and down.
+export function needles(c: CanvasRenderingContext2D, cx: number, cy: number, r: number, d: { loc: number; gs: number }) {
+  const k = r / 64, L = 32 * k, clip = (v: number) => Math.max(-1, Math.min(1, v));
+  const mark = (x: number, y: number) => { c.fillStyle = '#ff5cff'; c.beginPath(); c.moveTo(x, y - 5 * k); c.lineTo(x + 5 * k, y); c.lineTo(x, y + 5 * k); c.lineTo(x - 5 * k, y); c.fill(); };
+  c.strokeStyle = '#fff'; c.lineWidth = 1.2 * k;
+  for (const t of [-1, -0.5, 0.5, 1]) for (const [x, y] of [[cx + t * L, cy + 42 * k], [cx + 52 * k, cy + t * L]]) { c.beginPath(); c.arc(x, y, 1.8 * k, 0, 7); c.stroke(); }
+  mark(cx - clip(d.loc / 2.5) * L, cy + 42 * k); mark(cx + 52 * k, cy + clip(d.gs / 0.7) * L);
 }
 
 // Artificial horizon in a circle: sky blue above, brown below, pitch marks every 5°, numbers every 10°.

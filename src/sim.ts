@@ -10,8 +10,10 @@ import { AircraftView, bodyFrame } from './globe/aircraftView';
 import { CockpitView } from './globe/cockpit';
 import { AircraftModel, gaugeValues } from './globe/aircraftModel';
 import { AircraftFx } from './globe/aircraftFx';
+import { GlassCockpit } from './globe/glass';
+import { findIls } from './flight/ils';
 import { beforeFrame, terrainState, type SpawnPose } from './globe/globe';
-import { groundAt } from './globe/tiles';
+import { groundAt, tilesReady } from './globe/tiles';
 import { AIRPORTS } from './data/airports';
 import { distanceKm } from './globe/geo';
 import type { Controls } from './ui/controls';
@@ -57,6 +59,8 @@ export class Sim {
   sunElevDeg = 45; // set by main from the weather effects (lights glow more at night)
   bodyMatrix = new Cesium.Matrix4(); // aircraft body frame to world, as last drawn
   get inCockpit() { return this.running && !this.camOverride && this.cam === 'cockpit'; }
+  destIcao = () => ''; // the destination airport, for the navigation display
+  private glass: GlassCockpit | null = null; // the A320's live screens, built on first use
   private cockpit: CockpitView | null = null; // built on first use of the cockpit camera, per aircraft
   private last = performance.now(); private acc = 0; private groundH = NaN;
   private pos = new Cesium.Cartesian3(); private carto = new Cesium.Cartographic();
@@ -69,6 +73,7 @@ export class Sim {
   private orbit: Cesium.Entity | null = null;
   private tower: Cesium.Cartesian3 | null = null;
   private apThr = -1; // throttle the autothrottle set last; a different value means the pilot moved the throttle
+  private landedAt = -1e9; // airborne seconds at the last rated touchdown
   private wasCrashed = false; private rumbleAt = 0;
 
   private gusts = new Gusts();
@@ -93,6 +98,7 @@ export class Sim {
     a.exit = () => { this.stop(); this.onExit(); };
     a.mute = () => this.say(sound.toggleMute() ? 'Sound off' : 'Sound on');
     a.ap = () => this.toggleAp();
+    a.app = () => this.toggleApproach();
     a.hdgLeft = () => this.apNudge('hdg', -5 * D); a.hdgRight = () => this.apNudge('hdg', 5 * D);
     a.altUp = () => this.apNudge('alt', 500 * FT); a.altDown = () => this.apNudge('alt', -500 * FT);
     a.spdUp = () => this.apNudge('spd', 5 * KT); a.spdDown = () => this.apNudge('spd', -5 * KT);
@@ -136,7 +142,21 @@ export class Sim {
     this.ap.engage(m); this.apThr = -1; this.say('Autopilot on: holding heading, altitude and speed', 4);
   }
   apDisconnect(why: string) { this.ap.off(); this.apThr = -1; sound.chime(); this.say(why, 4); }
-  private apNudge(k: 'hdg' | 'alt' | 'spd', d: number) { if (this.ap[k] !== null) this.ap[k] = this.ap[k]! + d; }
+  // ILS-style approach to the runway ahead. With an autopilot it flies it (the A320 also lands); without one it shows the needles.
+  toggleApproach() {
+    const m = this.model, ap = this.ap;
+    if (!this.running || m.onGround) { this.say('ILS: airborne only'); return; }
+    if (ap.ils) { ap.ils = null; if (ap.app) this.apDisconnect('Approach and autopilot off'); else this.say('ILS off', 3); return; }
+    const i = findIls(m.lat / D, m.lon / D, eulerFromQ(m.q).psi / D, AIRPORTS);
+    if (!i) { this.say('ILS: no runway ahead. Point at one, within 25 NM and 35° of its centerline'); return; }
+    ap.ils = i;
+    // Away from the airport of the start, tie the threshold's height to the terrain the wheels will meet.
+    if (i.icao !== this.trip.from && !tilesReady() && terrainState === 'ready') void Cesium.sampleTerrainMostDetailed(this.viewer.scene.terrainProvider, [Cesium.Cartographic.fromDegrees(i.lon, i.lat)])
+      .then(([c]) => { if (c.height !== undefined) i.elevM = c.height + m.mslOffset; }).catch(() => { /* keep the airport data's height */ });
+    if (this.cfg.autopilot) { ap.approach(m, i); this.apThr = -1; }
+    this.say(`ILS (estimated) ${i.icao} runway ${i.id}${this.cfg.autoland ? ': autoland armed. Gear down, flaps FULL' : this.cfg.autopilot ? ': autopilot flies it to 200 ft' : ': follow the magenta diamonds'}`, 8);
+  }
+  private apNudge(k: 'hdg' | 'alt' | 'spd', d: number) { if (this.ap.app) return; if (this.ap[k] !== null) this.ap[k] = this.ap[k]! + d; }
 
   start(p: SpawnPose, fromIcao = '') {
     const m = this.model, cfg = this.cfg, g = p.groundH;
@@ -161,7 +181,8 @@ export class Sim {
     this.controls.setThrottle(m.throttle);
     this.controls.state.elev = this.controls.state.ail = this.controls.state.rud = 0;
     if (!this.view) this.makeView();
-    this.ap.off(); this.apThr = -1; this.wasCrashed = false; this.message = '';
+    this.ap.off(); this.ap.ils = null; this.apThr = -1; this.wasCrashed = false; this.message = '';
+    this.landedAt = -1e9;
     this.trip = { airborneS: 0, maxAltFt: 0, from: fromIcao, distKm: 0 };
     this.running = true; this.paused = false; this.acc = 0; this.last = performance.now();
     this.savePrev(); this.camQ = null;
@@ -171,6 +192,7 @@ export class Sim {
 
   stop() {
     this.running = false; this.view?.destroy(); this.view = null; this.fx?.destroy(); this.fx = null; this.ap.off(); this.cockpit?.update(Cesium.Matrix4.IDENTITY, false, this.model, this.ap);
+    this.glass?.destroy(); this.glass = null;
     this.viewer.trackedEntity = undefined;
     this.viewer.scene.screenSpaceCameraController.enableInputs = true;
     this.resetFov();
@@ -253,8 +275,9 @@ export class Sim {
     this.beforeStep?.(m, ap);
     if (ap.on) {
       const o = ap.update(m, STEP);
-      if (!ap.on) this.apDisconnect('Autopilot off');
-      inp = { ...pilot, elev: o.elev ?? pilot.elev, ail: o.ail ?? pilot.ail, throttle: o.throttle ?? pilot.throttle };
+      if (!ap.on) this.apDisconnect(ap.note || 'Autopilot off'); else if (ap.note) this.say(ap.note, 5);
+      ap.note = '';
+      inp = { ...pilot, rud: o.rud ?? pilot.rud, brake: Math.max(pilot.brake, o.brake ?? 0), elev: o.elev ?? pilot.elev, ail: o.ail ?? pilot.ail, throttle: o.throttle ?? pilot.throttle };
       if (o.throttle !== undefined) { this.controls.setThrottle(o.throttle); this.apThr = o.throttle; }
     }
 
@@ -267,7 +290,8 @@ export class Sim {
     if (!m.onGround) { t.airborneS += STEP; t.maxAltFt = Math.max(t.maxAltFt, (m.h + m.mslOffset) / FT); }
     t.distKm += distanceKm(lat0 / D, lon0 / D, m.lat / D, m.lon / D);
     if (m.crashed && !this.wasCrashed) { this.wasCrashed = true; sound.crash(); this.controls.rumble(1, 1, 600); this.onEvent({ kind: 'crash', why: m.crashed }); }
-    if (!wasGround && m.onGround && !m.crashed && t.airborneS > 5) {
+    if (!wasGround && m.onGround && !m.crashed && t.airborneS > 5 && t.airborneS - this.landedAt > 3) { // a skip of under 3 s is the same landing
+      this.landedAt = t.airborneS;
       sound.touchdown(sink); this.controls.rumble(Math.min(1, sink / 3), 0.4, 200);
       this.fx?.touchdown(bodyFrame(m.lat, m.lon, m.h, m.q).matrix, performance.now() / 1000, clamp(m.out.groundSpeed / 60, 0.3, 1), clamp((this.sunElevDeg + 6) / 12, 0, 1));
       const e = eulerFromQ(m.q);
@@ -336,6 +360,8 @@ export class Sim {
     const agl = m.out.aglM, fast = m.out.groundSpeed > 15;
     this.fx?.update(f.matrix, performance.now() / 1000, { night: clamp((6 - this.sunElevDeg) / 12, 0, 1), visible: vis && this.running, cockpit: inCockpit,
       strobes: !m.onGround || fast, landing: m.gearDown && (m.onGround ? fast : !(agl > 762)) });
+    if (inCockpit && this.cfg.id === 'a320') this.glass ??= new GlassCockpit(this.viewer.scene);
+    this.glass?.update(f.matrix, inCockpit && this.cfg.id === 'a320', m, this.ap, () => { const g = this.gaugeEnv(); return { oatC: g.oatC, utcSec: g.utcSec, dest: this.destIcao() }; });
     if (inCockpit && !ownCockpit) this.cockpit ??= new CockpitView(this.viewer.scene, this.cfg);
     this.cockpit?.update(f.matrix, inCockpit, m, this.ap);
     const C = Cesium.Cartesian3, cam = this.viewer.camera;
@@ -374,7 +400,7 @@ export class Sim {
   private gaugeEnv() {
     const m = this.model, d = Cesium.JulianDate.toDate(this.viewer.clock.currentTime);
     const utc = d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds();
-    return { oatC: isa(m.h + m.mslOffset, this.cond?.dT ?? 0).T - 273.15, localSec: ((utc + m.lon * 180 / Math.PI * 240) % 86400 + 86400) % 86400 };
+    return { oatC: isa(m.h + m.mslOffset, this.cond?.dT ?? 0).T - 273.15, utcSec: utc, localSec: ((utc + m.lon * 180 / Math.PI * 240) % 86400 + 86400) % 86400 };
   }
 
   // Tower view: from 40 m above the nearest airport, looking at the aircraft, zooming in as it gets farther away.

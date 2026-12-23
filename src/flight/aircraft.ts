@@ -28,6 +28,7 @@ export interface AircraftConfig {
   vappKt: number;      // approach speed used for the 'Spawn on final' start (ESTIMATED unless cited)
   cylinders?: number;  // piston engine cylinders, for the engine sound
   autopilot: boolean;  // heading, altitude and speed hold (the brief asks for it on the two jets)
+  autoland?: boolean;  // the approach mode also lands and brakes (otherwise it hands over at 200 ft)
   // eye: pilot's eye in body coordinates (m). chase: chase camera offset (m). Both ESTIMATED from the aircraft's size.
   // windowDeg: from the cockpit eye, the window spans these elevations in the aircraft's frame (glareshield to roof), ESTIMATED
   // from the cockpit view. Rain and snow show only there.
@@ -76,7 +77,7 @@ const HP = 745.7;
 //   thrust lapse, control rates; the center of gravity, placed 1.6 m ahead of the main wheels.
 // Model frame to body frame: body = (-2.97 - x, y, -0.36 - z) m.
 export const A320: AircraftConfig = {
-  id: 'a320', name: 'Airbus A320neo (generic)', short: 'A320neo', autopilot: true, vappKt: 135,
+  id: 'a320', name: 'Airbus A320neo (generic)', short: 'A320neo', autopilot: true, autoland: true, vappKt: 135,
   card: { role: 'Twin-jet airliner', stats: [['Max Mach', '0.82'], ['Max altitude', '39,100 ft'], ['Wingspan', '35.8 m']] },
   view: { eye: [13.22, -0.45, -1.76], chase: [-70, 0, -16], windowDeg: [-12, 18] },
   model: { url: 'models/a320neo.glb', cg: [-2.97, -0.36], interior: true, hideInside: ['Windsheild'] }, // the outer windshield is opaque
