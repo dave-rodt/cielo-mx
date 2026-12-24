@@ -88,7 +88,7 @@ export class Sound {
   private burst(freq: number, dur: number, gain: number, type: BiquadFilterType = 'lowpass') {
     if (!this.ctx) return;
     const ctx = this.ctx, src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), t = ctx.currentTime;
-    src.buffer = this.noise; f.type = type; f.frequency.value = freq;
+    src.buffer = this.noise; src.loop = true; f.type = type; f.frequency.value = freq;
     g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     src.connect(f).connect(g).connect(this.master); src.start(t, Math.random()); src.stop(t + dur);
   }
@@ -96,6 +96,9 @@ export class Sound {
   gear() { this.burst(400, 1.6, 0.18, 'bandpass'); }
   flaps() { this.burst(900, 0.8, 0.06, 'bandpass'); }
   crash() { this.burst(300, 1.5, 1); }
+  explosion() { this.burst(110, 3.5, 1); this.burst(700, 0.9, 0.7); }
+  scrape(secs: number) { this.burst(1400, secs, 0.35, 'bandpass'); }
+  splash() { this.burst(800, 2.2, 0.8); }
   // Autopilot disconnect: three falling tones (generic cue, not any manufacturer's sound).
   chime() {
     if (!this.ctx) return;

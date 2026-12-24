@@ -10,6 +10,9 @@ import { AircraftView, bodyFrame } from './globe/aircraftView';
 import { CockpitView } from './globe/cockpit';
 import { AircraftModel, gaugeValues } from './globe/aircraftModel';
 import { AircraftFx } from './globe/aircraftFx';
+import { CrashFx } from './globe/crashFx';
+import { isWater } from './globe/water';
+import { CrashMotion, closingSpeed, crashKind } from './flight/crash';
 import { GlassCockpit } from './globe/glass';
 import { findIls } from './flight/ils';
 import { beforeFrame, terrainState, type SpawnPose } from './globe/globe';
@@ -53,6 +56,7 @@ export class Sim {
   private viewKey = '';
   onCut: () => void = () => {}; onReplay: (on: boolean) => void = () => {};
   onEvent: (e: FlightEvent) => void = () => {};
+  onCrashOver: () => void = () => {}; // the crash has played (or was skipped): time for the card
   hudExtra: (() => string) | undefined; // more HUD lines (destination, Fly Alongside)
   message = ''; private messageUntil = 0; // short notice shown in the HUD (landing rating, autopilot off)
   // Trip numbers for the logbook.
@@ -60,7 +64,8 @@ export class Sim {
   private view: AircraftView | AircraftModel | null = null; private fx: AircraftFx | null = null;
   sunElevDeg = 45; // set by main from the weather effects (lights glow more at night)
   bodyMatrix = new Cesium.Matrix4(); // aircraft body frame to world, as last drawn
-  get inCockpit() { return this.running && !this.camOverride && this.cam === 'cockpit'; }
+  get inCockpit() { return this.running && !this.camOverride && !this.wreckView && this.cam === 'cockpit'; }
+  private get wreckView() { const w = this.wreck; return !!w?.eye && w.motion.t > (w.motion.destroyed ? 0 : 0.5); } // the jolt first, then the outside view
   destIcao = () => ''; // the destination airport, for the navigation display
   private glass: GlassCockpit | null = null; // the A320's live screens, built on first use
   private cockpit: CockpitView | null = null; // built on first use of the cockpit camera, per aircraft
@@ -82,7 +87,11 @@ export class Sim {
   private thump = 0; private thumpT = 0; // camera jolt at touchdown, fading out
   // The last 90 s, 20 times a second, for the landing replay. t = seconds of flying time.
   private rec: { t: number; lat: number; lon: number; h: number; q: Q }[] = []; private recT = 0; private touchT = -1;
-  private rp: { t: number; end: number; eye: Cesium.Cartesian3; smoke: boolean; done: () => void } | null = null;
+  private rp: { t: number; end: number; eye: Cesium.Cartesian3; smoke: boolean; crash: boolean; done: () => void } | null = null;
+  // A crash being played: its motion, the outside camera (null = the player picked another one), and when it happened (recT).
+  private wreck: { motion: CrashMotion; eye: Cesium.Cartesian3 | null; at: number; over: boolean; vel: [number, number] } | null = null;
+  private crashFx: CrashFx | null = null; private overWater = false; private waterAt = 0;
+  fewSprites = () => false; // set by main: true on the Low preset
 
   private gusts = new Gusts();
   private shakeGen = new Gusts(Math.random, 0.15);
@@ -99,7 +108,7 @@ export class Sim {
     a.gear = () => { const m = this.model, was = m.gearDown; m.toggleGear(); if (m.gearDown !== was) sound.gear(); };
     a.flapsDown = () => { const m = this.model, i = m.flapIdx; m.setFlaps(i + 1); if (m.flapIdx !== i) sound.flaps(); };
     a.flapsUp = () => { const m = this.model, i = m.flapIdx; m.setFlaps(i - 1); if (m.flapIdx !== i) sound.flaps(); };
-    a.camera = () => this.setCam(CAMS[(CAMS.indexOf(this.cam) + 1) % CAMS.length]);
+    a.camera = () => { const w = this.wreck; if (w?.motion.destroyed || this.rp) return; if (w) w.eye = null; this.setCam(CAMS[(CAMS.indexOf(this.cam) + 1) % CAMS.length]); };
     a.pause = () => { this.paused = !this.paused; };
     a.trim = () => { this.model.autoTrim = !this.model.autoTrim; };
     a.restart = () => this.onRestart();
@@ -191,7 +200,7 @@ export class Sim {
     this.controls.state.elev = this.controls.state.ail = this.controls.state.rud = 0;
     if (!this.view) this.makeView();
     this.ap.off(); this.ap.ils = null; this.apThr = -1; this.wasCrashed = false; this.message = '';
-    this.landedAt = -1e9; this.intro = 1; this.from = null; this.thump = 0; this.rec = []; this.recT = 0; this.touchT = -1; this.endReplay(false);
+    this.landedAt = -1e9; this.intro = 1; this.from = null; this.thump = 0; this.rec = []; this.recT = 0; this.touchT = -1; this.endReplay(false); this.clearWreck(); this.wreckSeen = false;
     this.trip = { airborneS: 0, maxAltFt: 0, from: fromIcao, distKm: 0 };
     this.running = true; this.paused = false; this.acc = 0; this.last = performance.now();
     this.savePrev(); this.camQ = null;
@@ -199,8 +208,10 @@ export class Sim {
     this.setCam(this.cam);
   }
 
+  private clearWreck() { this.wreck = null; this.crashFx?.destroy(); this.crashFx = null; }
+
   stop() {
-    this.endReplay(false);
+    this.endReplay(false); this.clearWreck();
     this.running = false; this.view?.destroy(); this.view = null; this.fx?.destroy(); this.fx = null; this.ap.off(); this.cockpit?.update(Cesium.Matrix4.IDENTITY, false, this.model, this.ap);
     this.glass?.destroy(); this.glass = null;
     this.viewer.trackedEntity = undefined;
@@ -213,7 +224,7 @@ export class Sim {
   // Also the near clipping plane: 5 cm in the cockpit (its parts are under 1 m from the eye), Cesium's default 1 m elsewhere.
   // The cockpit view is wider (80° across, taste value) so the panel and the view out both fit, as in most simulators.
   private resetFov() {
-    const f = this.viewer.camera.frustum, ck = this.running && this.cam === 'cockpit' && !this.camOverride;
+    const f = this.viewer.camera.frustum, ck = this.inCockpit;
     if (f instanceof Cesium.PerspectiveFrustum) { f.fov = Cesium.Math.toRadians(ck ? 80 : 60); f.near = ck ? 0.05 : 1; }
   }
 
@@ -237,7 +248,9 @@ export class Sim {
       this.viewer.trackedEntity = undefined;
       this.viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
     }
+    if (this.wreckView) this.wreckCam();
   }
+  private wreckCam() { this.viewer.trackedEntity = undefined; this.viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY); look.active = false; this.resetFov(); }
 
   private tick() {
     const now = performance.now(), dt = Math.min(0.1, (now - this.last) / 1000);
@@ -252,8 +265,9 @@ export class Sim {
       let n = 0;
       for (; this.acc >= STEP && n < 8; n++, this.acc -= STEP) this.step(inp);
       if (n === 8) this.acc = 0;
-      this.recT += dt; const l = this.rec[this.rec.length - 1], m = this.model;
-      if (!l || this.recT - l.t >= 0.05) { this.rec.push({ t: this.recT, lat: m.lat, lon: m.lon, h: m.h, q: m.q }); if (this.rec.length > 1800) this.rec.shift(); }
+      this.recT += dt; this.tickWreck(dt); const l = this.rec[this.rec.length - 1], m = this.model;
+      if ((!l || this.recT - l.t >= 0.05) && !(this.wreck && this.recT - this.wreck.at > 12)) { // the crash stays in the recording
+        this.rec.push({ t: this.recT, lat: m.lat, lon: m.lon, h: m.h, q: m.q }); if (this.rec.length > 1800) this.rec.shift(); }
     }
     this.render();
     sound.update(this.soundState(), dt);
@@ -286,6 +300,7 @@ export class Sim {
       // ground (a P-51 parked at MMGL crashed, "Landing too hard").
       if (m.onGround && m.out.groundSpeed < 2 && !Number.isNaN(was)) { m.h += this.groundH - was; this.prev.h = m.h; }
     }
+    if (this.wreck) { if (Number.isFinite(this.groundH)) this.wreck.motion.step(STEP, this.groundH); return; }
     const cd = this.cond!, mean = windAt(cd.profile, m.h + m.mslOffset);
     this.gusts.tau = clamp(150 / Math.max(30, m.out.tas), 0.5, 4); // correlation length about 150 m
     const gv = this.gusts.step(STEP, this.turb.sigmaH);
@@ -313,7 +328,8 @@ export class Sim {
     const t = this.trip;
     if (!m.onGround) { t.airborneS += STEP; t.maxAltFt = Math.max(t.maxAltFt, (m.h + m.mslOffset) / FT); }
     t.distKm += distanceKm(lat0 / D, lon0 / D, m.lat / D, m.lon / D);
-    if (m.crashed && !this.wasCrashed) { this.wasCrashed = true; sound.crash(); this.controls.rumble(1, 1, 600); this.onEvent({ kind: 'crash', why: m.crashed }); }
+    if (m.crashed && !this.wasCrashed) { this.wasCrashed = true; this.startWreck(m.crashed); this.controls.rumble(1, 1, 600);
+      const k = this.wreck!.motion.kind; this.onEvent({ kind: 'crash', why: k === 'splash' ? 'Hit the water' : k === 'explode' ? 'Hit the ground at high speed' : m.crashed }); }
     if (!wasGround && m.onGround && !m.crashed && t.airborneS > 5 && t.airborneS - this.landedAt > 3) { // a skip of under 3 s is the same landing
       this.landedAt = t.airborneS; this.touchT = this.recT; this.thump = clamp(sink / 2.5, 0.12, 1); this.thumpT = 0;
       sound.touchdown(sink); this.controls.rumble(Math.min(1, sink / 3), 0.4, 200);
@@ -323,6 +339,49 @@ export class Sim {
       this.onEvent({ kind: 'landing', result: res });
     }
   }
+
+  private startWreck(why: string) {
+    const m = this.model, C = Cesium.Cartesian3, scene = this.viewer.scene, v = m.vel, hs = Math.hypot(v[0], v[1]), trk = Math.atan2(v[1], v[0]), L = this.cfg.shape.len;
+    const spot = (ahead: number, left: number) => new Cesium.Cartographic(m.lon + (ahead * Math.sin(trk) - left * Math.cos(trk)) / (6371000 * Math.cos(m.lat)), m.lat + (ahead * Math.cos(trk) + left * Math.sin(trk)) / 6371000);
+    const ahead = terrainState === 'failed' ? undefined : scene.globe.getHeight(spot(60, 0)), here = scene.globe.getHeight(spot(0, 0));
+    const closing = closingSpeed(v, ahead !== undefined && here !== undefined ? (ahead - here) / 60 : 0);
+    const motion = new CrashMotion(m, crashKind(why, closing, Math.hypot(hs, v[2]), this.overWater), closing);
+    this.ap.off();
+    // The outside camera: to the left, about halfway along the slide, above the ground there.
+    const c = spot(motion.destroyed ? -2.5 * L : Math.min(160, hs * hs / 36), L * (motion.destroyed ? 2.5 : 1.8) + 12);
+    c.height = Math.max(this.groundH, scene.globe.getHeight(c) ?? this.groundH) + 4 + L * 0.35;
+    this.wreck = { motion, eye: Cesium.Cartographic.toCartesian(c), at: this.recT, over: false, vel: [v[1], v[0]] };
+    this.thump = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 3; this.thumpT = 0;
+    this.crashScene(m);
+  }
+  // Sprites and sound at the impact, live and again in the replay.
+  private crashScene(p: { lat: number; lon: number }) {
+    const w = this.wreck!, k = w.motion.kind, quiet = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.crashFx?.destroy();
+    this.crashFx = new CrashFx(this.viewer.scene, k, w.motion.destroyed, Cesium.Cartesian3.fromRadians(p.lon, p.lat, this.groundH), this.cfg.shape.len, w.vel, this.fewSprites(), !quiet, this.cfg.shape.body ?? this.bodyColor, clamp((this.sunElevDeg + 6) / 12, 0, 1));
+    if (k === 'splash') sound.splash(); else { sound.crash(); if (k === 'explode') sound.explosion(); else sound.scrape(Math.max(1, Math.hypot(...w.vel) / 9)); }
+  }
+  private moveCrashFx(dt: number, p: { lat: number; lon: number }, speed: number) {
+    const w = this.cond ? windAt(this.cond.profile, this.groundH + this.model.mslOffset) : [0, 0];
+    this.crashFx?.update(dt, Cesium.Cartesian3.fromRadians(p.lon, p.lat, this.groundH), speed, [w[1], w[0]]);
+  }
+  // Each frame: water below (asked for ahead of time while low), the sprites, and the end of the crash.
+  private tickWreck(dt: number) {
+    const m = this.model, w = this.wreck, now = performance.now();
+    if (!w) {
+      if (m.out.aglM < 1000 && now - this.waterAt > 250) { this.waterAt = now; this.overWater = isWater(this.viewer.terrainProvider, new Cesium.Cartographic(m.lon, m.lat)); }
+      return;
+    }
+    const was = this.wreckSeen; this.wreckSeen = this.wreckView;
+    if (was !== this.wreckView && this.wreckView) { this.wreckCam(); this.onCut(); }
+    this.moveCrashFx(dt, m, w.motion.speed);
+    // The card: after 4 s, or when the slide ends, 8 s at most.
+    if (!w.over && (w.motion.t > 8 || (w.motion.t > 4 && !w.motion.moving))) this.endWreck();
+  }
+  private wreckSeen = false;
+  // A tap ends the wait for the card. Not in the first second: the pilot may still be tapping the controls.
+  skipWreck() { if (this.wreck && this.wreck.motion.t > 1.2) this.endWreck(); }
+  private endWreck() { if (this.wreck && !this.wreck.over) { this.wreck.over = true; this.onCrashOver(); } }
 
   // Rough terrain within 10 km (highest minus lowest sample). Needs loaded terrain tiles, so unloaded points are skipped.
   private sampleRelief(): number {
@@ -375,12 +434,12 @@ export class Sim {
     const { lat, lon, h, q } = rp ?? { lat: p.lat + (m.lat - p.lat) * a, lon: p.lon + (m.lon - p.lon) * a, h: p.h + (m.h - p.h) * a, q: qNlerp(p.q, m.q, a) };
     let f = bodyFrame(lat, lon, h, q);
     Cesium.Cartesian3.clone(f.pos, this.pos); Cesium.Matrix4.clone(f.matrix, this.bodyMatrix);
-    setShadow(this.pos, q, rp ? Math.max(0, h - this.groundH - this.cfg.gear.cgHeightM) : m.out.aglM, this.cfg.shape.len, this.cfg.wingspanM);
+    setShadow(this.wreck?.motion.destroyed && (!rp || this.rp!.t >= this.wreck.at) ? null : this.pos, q, rp ? Math.max(0, h - this.groundH - this.cfg.gear.cgHeightM) : m.out.aglM, this.cfg.shape.len, this.cfg.wingspanM);
     // From the cockpit the WWII fighters keep their nose and wings in view; the jets' cabin hides the airframe.
-    const inCockpit = !this.camOverride && this.cam === 'cockpit' && !rp;
+    const inCockpit = this.inCockpit && !rp, gone = !!this.wreck?.motion.destroyed && (!rp || this.rp!.t >= this.wreck.at);
     if (this.viewKey !== `t${inCockpit}`) { this.viewKey = `t${inCockpit}`; this.onView(true, inCockpit); }
     const ownCockpit = !!this.cfg.model?.interior; // a 3D model with its own cockpit: the camera sits inside it
-    const vis = !inCockpit || !!this.cfg.prop || ownCockpit;
+    const vis = !gone && (!inCockpit || !!this.cfg.prop || ownCockpit);
     if (this.view instanceof AircraftModel) this.view.update(f.matrix, m.gearDown, vis, inCockpit, gaugeValues(m, this.inp, this.ap.hdg, this.gaugeEnv()));
     else this.view?.update(f.matrix, m.gearDown, vis, inCockpit);
     const agl = m.out.aglM, fast = m.out.groundSpeed > 15;
@@ -391,8 +450,9 @@ export class Sim {
     if (inCockpit && !ownCockpit) this.cockpit ??= new CockpitView(this.viewer.scene, this.cfg);
     this.cockpit?.update(f.matrix, inCockpit, m, this.ap);
     const C = Cesium.Cartesian3, cam = this.viewer.camera;
-    if (rp) { this.watch(this.rp!.eye, 1.5); return; }
-    if (this.camOverride) { /* the camera belongs to someone else */ }
+    if (rp) { this.watch(this.rp!.eye, gone ? 4 : this.rp!.crash ? 2 : 1.5); return; }
+    if (this.wreckView) this.watch(this.wreck!.eye!, gone ? 4 : 2.2);
+    else if (this.camOverride) { /* the camera belongs to someone else */ }
     else if (this.cam === 'chase') {
       // The camera's attitude lags the aircraft's (CHASE_LAG_S). The camera sits at a fixed offset in that lagging frame,
       // so the aircraft stays put on screen while the horizon catches up.
@@ -454,13 +514,15 @@ export class Sim {
   }
 
   // Landing replay: from 9 s before the touchdown to 6 s after, seen from beside the runway. done runs when it ends or is skipped.
+  // The crash replay is the same with 6 s before and 8 s after.
   replay(done: () => void): boolean {
-    const r = this.rec, t0 = this.touchT - 9, at = r.find(x => x.t >= this.touchT), next = r.find(x => x.t >= this.touchT + 1);
-    if (!this.running || this.touchT < 0 || !at || !next || r[0].t > t0) return false;
+    const w = this.wreck, T = w ? w.at : this.touchT, r = this.rec, t0 = w ? Math.max(r[0]?.t ?? 0, T - 6) : T - 9, at = r.find(x => x.t >= T), next = r.find(x => x.t >= T + 1);
+    if (!this.running || T < 0 || !at || !next || r[0].t > t0) return false;
     const trk = Math.atan2((next.lon - at.lon) * Math.cos(at.lat), next.lat - at.lat), L = this.cfg.shape.len;
     const spot = (ahead: number, left: number) => new Cesium.Cartographic(at.lon + (ahead * Math.sin(trk) - left * Math.cos(trk)) / (6371000 * Math.cos(at.lat)), at.lat + (ahead * Math.cos(trk) + left * Math.sin(trk)) / 6371000);
     const c = spot(L * 2.5, 45 + L * 0.5), g = at.h - this.cfg.gear.cgHeightM; c.height = Math.max(g, Math.min(g + 6, this.viewer.scene.globe.getHeight(c) ?? g)) + 3;
-    this.rp = { t: t0, end: Math.min(this.touchT + 6, r[r.length - 1].t), eye: Cesium.Cartographic.toCartesian(c), smoke: false, done };
+    this.crashFx?.destroy(); this.crashFx = null;
+    this.rp = { t: t0, end: Math.min(T + (w ? 8 : 6), r[r.length - 1].t), eye: w?.eye ?? Cesium.Cartographic.toCartesian(c), smoke: false, crash: !!w, done };
     this.viewer.trackedEntity = undefined; this.viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
     this.onCut(); this.onReplay(true); return true;
   }
@@ -471,6 +533,15 @@ export class Sim {
   }
   private tickReplay(dt: number) {
     const r = this.rp!; r.t += dt;
+    if (this.wreck) {
+      if (r.t >= this.wreck.at) {
+        const p = this.replayPose()!; if (!r.smoke) { r.smoke = true; this.crashScene(p); }
+        const q = this.rec.filter(x => x.t > r.t - 0.4 && x.t <= r.t), a = q[0], b = q[q.length - 1];
+        this.moveCrashFx(dt, p, a && b && b.t > a.t && !this.wreck.motion.destroyed ? distanceKm(a.lat / D, a.lon / D, b.lat / D, b.lon / D) * 1000 / (b.t - a.t) : 0);
+      }
+      if (r.t >= r.end) this.endReplay();
+      return;
+    }
     if (!r.smoke && r.t >= this.touchT) {
       r.smoke = true; const p = this.replayPose()!; sound.touchdown(1);
       this.fx?.touchdown(bodyFrame(p.lat, p.lon, p.h, p.q).matrix, performance.now() / 1000, 1, clamp((this.sunElevDeg + 6) / 12, 0, 1));
@@ -501,6 +572,8 @@ export class Sim {
     const upW = C.normalize(eye, sUp), right = C.normalize(C.cross(dir, upW, sRight), sRight), up = C.cross(right, dir, sTmp);
     const f = cam.frustum;
     if (f instanceof Cesium.PerspectiveFrustum) f.fov = clamp(2 * Math.atan(this.cfg.shape.len * wide / Math.max(1, dist)), 2 * D, 60 * D);
-    cam.setView({ destination: eye, orientation: { direction: dir, up } });
+    C.clone(up, sUp); // shakeView uses up's scratch vector
+    const sh = this.wreck && !this.rp ? this.shakeView(dir, sUp, 1) : { dir, up };
+    cam.setView({ destination: eye, orientation: { direction: sh.dir, up: sh.up } });
   }
 }

@@ -479,3 +479,19 @@ Simplifications (known): no fuel burn, no wind or turbulence (Phase 3), flat gro
 4. Same flight at Night: blue taxiway lights and the tower.
 5. Press C (iPad: Camera) a few times: the view glides between chase and orbit.
 6. iPad: Settings, "Test this device", and note the three lines.
+
+## Crash animations (2026-12-24, built)
+- Four kinds, picked from the cause, the speed into the ground (with the slope ahead) and whether there is water below (`src/flight/crash.ts`): a belly slide with sparks and dust, a bounce and slide, a fireball with smoke and flying pieces, and a splash after which the aircraft sinks.
+- The motion, the pieces and the limits between the kinds are made up, not crash physics. The aircraft stays whole except at high speed.
+- Water comes from the water mask of Cesium World Terrain (`src/globe/water.ts`), about 19 m per pixel.
+- The camera jolts, then shows the crash from outside, also from the cockpit and the window seat. The Camera button goes back to the normal views.
+- The card comes after 4 to 8 seconds, or at once with a tap. It has a Replay button.
+- Low draws half the sprites. With the system setting "reduce motion" there is no flash and no shake.
+- Not detected: buildings and parked aircraft (the game has no collisions with them).
+- Checked in headless Chrome: all four kinds, A320 and C172, day and night, Low and Medium, replay, "Fly again", Fly Alongside from the window seat, a gear-up P-51D. About 30 fps on the Mac. Not checked: sound by ear, a real iPad.
+
+### Test steps (Mac, then iPad)
+1. Free Flight, A320, Mazatlán, "5 NM final". Press G (iPad: Gear) to raise the gear and land: belly slide with sparks.
+2. Same start, push the nose down hard: fireball. Tap Replay on the card.
+3. Same start, turn toward the sea and descend to the water: splash.
+4. Same start with the C172 and hit the runway hard: bounce and slide.

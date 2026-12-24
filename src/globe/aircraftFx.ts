@@ -19,7 +19,7 @@ const COLORS: Record<Kind, Cesium.Color> = {
 const SIZE: Record<Kind, [number, number]> = { red: [5, 13], green: [5, 13], white: [5, 12], strobe: [16, 30], beacon: [9, 18], landing: [12, 34] }; // day, night
 const PERIOD_S = 60 / 55, SMOKE_S = 1.6;
 
-function glowImage(): string {
+export function glowImage(): string {
   const N = 64, c = document.createElement('canvas'); c.width = c.height = N;
   const g = c.getContext('2d')!, r = g.createRadialGradient(N / 2, N / 2, 0, N / 2, N / 2, N / 2);
   r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.18, 'rgba(255,255,255,0.95)'); r.addColorStop(0.45, 'rgba(255,255,255,0.3)'); r.addColorStop(1, 'rgba(255,255,255,0)');

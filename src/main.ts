@@ -148,10 +148,17 @@ function start() {
         if (sim.model !== m || !sim.running || m.crashed || m.out.aglM > 15) clearInterval(cardWait);
         else if (m.onGround && m.out.groundSpeed < 15) { clearInterval(cardWait); card(); }
       }, 300);
-    } else menu.result({ title: 'Crashed', crash: true, lines: [['Cause', e.why]] });
+    } else {
+      const card = () => menu.result({ title: 'Crashed', crash: true, lines: [['Cause', e.why]], replay: () => sim.replay(card) });
+      clearInterval(cardWait); sim.onCrashOver = card;
+      if (along.window) { along.setWindow(false); renderAlong(); } // see your own aircraft, not the real one's window
+    }
     if (e.kind === 'landing') addLog({ ...base, to: e.result.runway?.airport ?? 'field', result: `${e.result.grade}, ${e.result.fpm} fpm, ${e.result.score}/100${e.result.runway ? ` on ${e.result.runway.id}` : ''}`, score: e.result.score });
     else if (t.airborneS > 5 || t.distKm > 0.3) addLog({ ...base, to: nearestApt(sim.model.lat * D, sim.model.lon * D).a.icao, result: `Crashed: ${e.why}` });
   };
+
+  sim.fewSprites = () => presetSel.value === 'low';
+  viewer.canvas.addEventListener('pointerdown', () => sim.skipWreck());
 
   // HUD lines: destination (bearing, distance, time) and what you are flying over.
   sim.hudExtra = () => {
