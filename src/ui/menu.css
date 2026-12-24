@@ -245,3 +245,11 @@ body:not(.details) #hud.ck #hudInfo div[data-extra=IAS], body:not(.details) #hud
 
 /* Hangar on the iPad: one centered row */
 @media (min-width: 1000px) and (max-width: 1400px) { #hangar.on { display: flex; flex-direction: column; } #hangar .grid { flex: 1; align-content: center; grid-template-columns: repeat(3, 1fr); padding-bottom: 90px; } #hangar .ac .info { padding: 20px; } #hangar .ac .info b { font-size: 21px; } }
+
+/* Camera cut and landing replay */
+#camFade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; z-index: 5; } #camFade.go { animation: camfade .32s ease-out; } @keyframes camfade { from { opacity: 1; } to { opacity: 0; } }
+#replayBar { display: none; position: fixed; inset: 0; z-index: 40; background: linear-gradient(rgba(0,0,0,.55), transparent 14%); border: 0; color: #fff; font: 700 15px var(--ui-font); letter-spacing: .22em; text-transform: uppercase; align-items: flex-start; justify-content: space-between; padding: calc(env(safe-area-inset-top) + 22px) 28px; cursor: pointer; }
+#replayBar span { font-weight: 500; font-size: 13px; letter-spacing: .02em; text-transform: none; opacity: .8; } body.replay #replayBar { display: flex; }
+body.replay > *:not(#globe):not(#camFade):not(#replayBar) { visibility: hidden !important; } /* the globe keeps its data credits */
+#result .bt { display: grid; grid-template-columns: 1fr 1fr; } #result .bt:has([data-r=replay]) [data-r=again] { grid-column: 1 / -1; }
+@media (prefers-reduced-motion: reduce) { #camFade.go { animation: none; } }

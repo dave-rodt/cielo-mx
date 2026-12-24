@@ -1,8 +1,9 @@
 import * as Cesium from 'cesium';
 import type { Airport, Runway } from '../data/airports';
-import { terrainState, LABEL_FILL } from './globe';
+import { terrainState, LABEL_PILL } from './globe';
 import { tilesReady, groundAt } from './tiles';
 import { mulberry32 } from '../weather/turbulence';
+import { GROUND_GLSL, localFrame, shadow } from './ground';
 
 // Runway surface, painted markings and PAPI lights for the selected airport.
 // GENERIC, not surveyed: OurAirports gives only the runway ends, width and displaced thresholds, so every runway gets
@@ -137,12 +138,15 @@ export function runwayFrame(r: Runway) {
 // (ky px per meter). Asphalt, or concrete (OurAirports "CON") with slab joints about 7.5 m apart (ESTIMATED). Tone blotches
 // and grain, rubber streaks in both touchdown zones, slightly worn paint, and 10% see-through so the satellite photo of the
 // real runway shows faintly. All looks are taste values.
-function runwayTexture(r: Runway, L: number, W: number): HTMLCanvasElement {
-  const NX = L > 2000 ? 4096 : 2048, NY = W > 40 ? 256 : 128, kx = NX / L, ky = NY / W, rnd = mulberry32(Math.round(L * 7 + W));
+// Around it a worn shoulder (SHOULDER_M wide, made up) fades into the ground with a ragged edge.
+const SHOULDER_M = 14;
+function runwayTexture(r: Runway, L0: number, W0: number): HTMLCanvasElement {
+  const S = SHOULDER_M, L = L0, W = W0, LL = L + 2 * S, WW = W + 2 * S;
+  const NX = L > 2000 ? 4096 : 2048, NY = W > 40 ? 512 : 256, kx = NX / LL, ky = NY / WW, rnd = mulberry32(Math.round(L * 7 + W));
   const c = document.createElement('canvas'); c.width = NX; c.height = NY;
   const g = c.getContext('2d')!, concrete = /^CON/i.test(r.surface);
   g.fillStyle = concrete ? '#8a8a86' : '#3d4047'; g.fillRect(0, 0, NX, NY);
-  const X = (s: number) => s * kx, Y = (cm: number) => (cm + W / 2) * ky;
+  const X = (s: number) => (s + S) * kx, Y = (cm: number) => (cm + WW / 2) * ky;
   if (concrete) {
     g.fillStyle = 'rgba(40,40,40,0.35)';
     for (let s = 0; s < L; s += 7.5) g.fillRect(X(s), 0, Math.max(1, 0.15 * kx), NY);
@@ -165,14 +169,16 @@ function runwayTexture(r: Runway, L: number, W: number): HTMLCanvasElement {
     }
   });
   // Tone: blotches (about 10 m) and grain (per pixel); alpha 0.9 for the surface, more for paint.
-  const img = g.getImageData(0, 0, NX, NY), d = img.data, BX = Math.ceil(L / 10) + 2, BY = Math.ceil(W / 10) + 2;
+  const img = g.getImageData(0, 0, NX, NY), d = img.data, BX = Math.ceil(LL / 10) + 2, BY = Math.ceil(WW / 10) + 2;
   const blot = Array.from({ length: BX * BY }, () => rnd() - 0.5);
   for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++) {
     const u = x / kx / 10, v = y / ky / 10, i0 = Math.floor(u), j0 = Math.floor(v), fu = u - i0, fv = v - j0;
     const b = (blot[j0 * BX + i0] * (1 - fu) + blot[j0 * BX + i0 + 1] * fu) * (1 - fv) + (blot[(j0 + 1) * BX + i0] * (1 - fu) + blot[(j0 + 1) * BX + i0 + 1] * fu) * fv;
     const f = 1 + b * 0.22 + (rnd() - 0.5) * 0.1, k = (y * NX + x) * 4;
     d[k] *= f; d[k + 1] *= f; d[k + 2] *= f;
-    d[k + 3] = 230 + 25 * Math.min(1, Math.max(0, (d[k] - 120) / 80));
+    // Metres outside the runway: 0 on it, up to S at the picture's edge.
+    const mx = x / kx - S, my = y / ky - S, out = Math.max(-mx, mx - L, -my, my - W, 0);
+    d[k + 3] = out > 0 ? 200 * Math.max(0, 1 - out / (S * (0.45 + 0.5 * (b + 0.5)))) ** 1.3 : 230 + 25 * Math.min(1, Math.max(0, (d[k] - 120) / 80));
   }
   g.putImageData(img, 0, 0);
   return c;
@@ -202,6 +208,7 @@ export class RunwayView {
   // PAPI units (setting = angle above which the unit shows white) and runway lights (kind). frame = its runway's frame.
   private lights: { pt: Cesium.PointPrimitive; lat: number; lon: number; groundH: number | null; terrH: number | null; setting?: number; kind?: LightKind; s: number; frame: ReturnType<typeof runwayFrame> }[] = [];
   private lightsOn = false;
+  private frames: { u: Record<string, Cesium.Cartesian2>; lat: number; lon: number; hdg: number; half: number }[] = [];
   private removeListener: () => void;
   private sampling = false; private retryAt = 0;
   private carto = new Cesium.Cartographic();
@@ -245,14 +252,16 @@ export class RunwayView {
             scaleByDistance: new Cesium.NearFarScalar(200, 2, 8000, 0.8) }) });
       }
       r.ends.forEach((e, i) => {
-        this.labels.add({ position: Cesium.Cartesian3.fromDegrees(e.lon, e.lat, (e.elevM ?? a.elevM) + 8), text: e.id, font: 'bold 32px system-ui', scale: 0.5,
-          fillColor: LABEL_FILL, outlineColor: Cesium.Color.BLACK, outlineWidth: 6, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+        const o = r.ends[1 - i];
+        this.ends.push({ lat: e.lat, lon: e.lon, hdg: Math.atan2((o.lon - e.lon) * Math.cos(e.lat * Math.PI / 180), o.lat - e.lat) });
+        this.labels.add({ position: Cesium.Cartesian3.fromDegrees(e.lon, e.lat, (e.elevM ?? a.elevM) + 8), text: `Runway ${e.id}`, font: '600 28px system-ui', scale: 0.5,
+          ...LABEL_PILL, horizontalOrigin: Cesium.HorizontalOrigin.CENTER, verticalOrigin: Cesium.VerticalOrigin.BOTTOM, pixelOffset: new Cesium.Cartesian2(0, -14),
           heightReference: Cesium.HeightReference.CLAMP_TO_GROUND, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(500, 20_000),
           disableDepthTestDistance: Number.POSITIVE_INFINITY });
       });
     }
     layer(surfaces, ASPHALT); layer(marks, PAINT);
-    this.removeListener = scene.preRender.addEventListener(() => this.updatePapi());
+    this.removeListener = scene.preRender.addEventListener(() => { this.updatePapi(); this.updateShadow(); this.updateLabels(); });
   }
 
   // One textured quad per runway. stRotation turns the texture so s runs along the runway: unrotated, s points east; Cesium turns
@@ -260,17 +269,50 @@ export class RunwayView {
   private texturedRunway(r: Runway, f: ReturnType<typeof runwayFrame>, W: number) {
     const canvas = runwayTexture(r, f.lengthM, W), [n1, e1] = f.toDeg([f.lengthM, 0]), [n0, e0] = f.toDeg([0, 0]);
     const hdg = Math.atan2((e1 - e0) * Math.cos(n0 * Math.PI / 180), n1 - n0); // clockwise from north
-    const material = new Cesium.Material({ translucent: true, fabric: { uniforms: { image: Cesium.Material.DefaultImageId, color: new Cesium.Color(1, 1, 1, 1) },
-      components: { diffuse: 'texture(image, materialInput.st).rgb * color.rgb', alpha: 'texture(image, materialInput.st).a' } } });
+    const material = new Cesium.Material({ translucent: true, fabric: { uniforms: { image: Cesium.Material.DefaultImageId, color: new Cesium.Color(1, 1, 1, 1),
+      size: new Cesium.Cartesian2(f.lengthM + 2 * SHOULDER_M, W + 2 * SHOULDER_M), shPos: new Cesium.Cartesian2(), shDir: new Cesium.Cartesian2(1, 0), shSize: new Cesium.Cartesian4(30, 30, 0.5, 0) },
+      // Grain finer than the texture (one texel is about 0.7 m), and the aircraft's shadow, both in metres along and across the runway.
+      source: GROUND_GLSL + `czm_material czm_getMaterial(czm_materialInput mi) {
+        czm_material m = czm_getDefaultMaterial(mi); vec4 t = texture(image, mi.st); vec2 p = mi.st * size; float d = length(mi.positionToEyeEC);
+        float g = (gd_n(p * 9.0) * 0.30 + gd_n(p * 3.1) * 0.16) * (1.0 - smoothstep(20.0, 110.0, d)) + gd_n(p * vec2(0.12, 0.9)) * 0.14 * (1.0 - smoothstep(150.0, 700.0, d));
+        m.diffuse = t.rgb * (1.0 + g) * (1.0 - gd_shadow(p, shPos, shDir, shSize)) * color.rgb; m.alpha = t.a; return m; }` } });
     material.uniforms.image = runwayTextureFor(this.viewer.scene, canvas); // a texture is accepted here, not in the fabric
-    this.surfaces.push(material);
-    const corners: P[] = [[0, -W / 2], [f.lengthM, -W / 2], [f.lengthM, W / 2], [0, W / 2]];
+    this.surfaces.push(material); this.frames.push({ u: material.uniforms, lat: n0, lon: e0, hdg, half: W / 2 });
+    const S = SHOULDER_M, h = W / 2 + S, corners: P[] = [[-S, -h], [f.lengthM + S, -h], [f.lengthM + S, h], [-S, h]];
     this.ground.add(new Cesium.GroundPrimitive({ classificationType: Cesium.ClassificationType.TERRAIN,
       geometryInstances: new Cesium.GeometryInstance({ geometry: new Cesium.PolygonGeometry({
         polygonHierarchy: new Cesium.PolygonHierarchy(corners.map(p => { const [la, lo] = f.toDeg(p); return Cesium.Cartesian3.fromDegrees(lo, la); })),
         stRotation: hdg - Math.PI / 2 }) }),
       appearance: new Cesium.MaterialAppearance({ material, flat: true }) }));
   }
+
+  // The aircraft's shadow, from the local east-north frame (ground.ts) into each runway's own: x along it, y across from the left edge.
+  private updateShadow() {
+    const lf = localFrame(this.viewer.camera.positionWC);
+    for (const r of this.frames) {
+      const o = Cesium.Matrix4.multiplyByPoint(lf.inv, Cesium.Cartesian3.fromDegrees(r.lon, r.lat), this.tmp), s = Math.sin(r.hdg), c = Math.cos(r.hdg);
+      const de = shadow.pos.x - o.x, dn = shadow.pos.y - o.y;
+      r.u.shPos = new Cesium.Cartesian2(de * s + dn * c + SHOULDER_M, r.half + SHOULDER_M - de * c + dn * s); // the texture's t axis starts at the right edge
+      r.u.shDir = new Cesium.Cartesian2(shadow.dir.x * s + shadow.dir.y * c, shadow.dir.y * s - shadow.dir.x * c);
+      (r.u as Record<string, unknown>).shSize = shadow.size;
+    }
+  }
+  private tmp = new Cesium.Cartesian3();
+
+  // One runway name at a time: the end the camera is flying toward (its runway points within 60 degrees of the view), nearest the view's center.
+  private updateLabels() {
+    if (!this.labels.show) return;
+    const cam = this.viewer.camera, eye = Cesium.Cartographic.fromCartesian(cam.positionWC, undefined, this.carto), D = Math.PI / 180;
+    let best = -1, score = Infinity;
+    this.ends.forEach((e, i) => {
+      const dn = e.lat - eye.latitude / D, de = (e.lon - eye.longitude / D) * Math.cos(e.lat * D), brg = Math.atan2(de, dn), off = (a: number) => Math.abs(Math.atan2(Math.sin(a - cam.heading), Math.cos(a - cam.heading)));
+      const km = Math.hypot(dn, de) * 111.2;
+      if (km < 0.6 || off(e.hdg) > 60 * D || off(brg) > 40 * D) return;
+      const s = km * (1 + 6 * off(brg)); if (s < score) { score = s; best = i; }
+    });
+    for (let i = 0; i < this.labels.length; i++) this.labels.get(i).show = i === best;
+  }
+  private ends: { lat: number; lon: number; hdg: number }[] = [];
 
   // Markings and asphalt are not lit by Cesium; dim them like the lit ground around them (see groundLight) so they do not glow at night.
   setDaylight(b: number) {

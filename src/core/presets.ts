@@ -22,7 +22,7 @@ export interface Preset {
 }
 export const PRESETS: Record<PresetName, Preset> = {
   low:    { label: 'Low',    tileCacheSize: 60,  maxScreenSpaceError: 6,   resolutionScale: 0.8, msaa: 1, fpsCap: 30, cloudRadiusM: 7000, cloudMax: 30, trafficMax: 30, water: false, cityLights: false, shadows: false, glare: false, grade: false, tiles: false, buildings: false },
-  medium: { label: 'Medium', tileCacheSize: 150, maxScreenSpaceError: 2,   resolutionScale: 1.5,   msaa: 2, fpsCap: 30, cloudRadiusM: 12000, cloudMax: 80, trafficMax: 60, water: true, cityLights: true, shadows: false, glare: false, grade: false, tiles: false, buildings: true },
+  medium: { label: 'Medium', tileCacheSize: 150, maxScreenSpaceError: 2,   resolutionScale: 1.5,   msaa: 4, fpsCap: 30, cloudRadiusM: 12000, cloudMax: 80, trafficMax: 60, water: true, cityLights: true, shadows: false, glare: false, grade: false, tiles: false, buildings: true },
   high:   { label: 'High',   tileCacheSize: 400, maxScreenSpaceError: 1.5, resolutionScale: 2,   msaa: 4, fpsCap: 0,   cloudRadiusM: 18000, cloudMax: 150, trafficMax: 100, water: true, cityLights: true, shadows: true, glare: true, grade: true, tiles: true, buildings: true },
 };
 // Cesium's resolutionScale for a preset on this screen. By default Cesium draws 1 pixel per CSS pixel and stretches the picture, which

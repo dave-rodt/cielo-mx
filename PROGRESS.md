@@ -457,3 +457,25 @@ Simplifications (known): no fuel burn, no wind or turbulence (Phase 3), flat gro
 3. Same flight at Night over Mexico City: street lamps and lit windows.
 4. Free Flight, country United States, Los Angeles: fly among live traffic.
 5. Settings, "Test this device", and note the three lines.
+
+## Ground, sky, camera and airport life (2026-12-23, built)
+- Ground: fine detail close to the ground, worn runway shoulders, a soft shadow under the aircraft (`src/globe/ground.ts`). The detail is made up, the satellite picture underneath is real.
+- Aircraft: glossier paint with sky and sun reflections. Medium uses 4x edge smoothing.
+- Sky: high thin clouds and horizon haze. Live weather sets how much high cloud there is (Open-Meteo `cloud_cover_high`). Fuller clouds, brighter on the sunny side.
+- Labels: only the runway ahead, the nearest large airport and the destination.
+- Camera: a 6 second fly-around before takeoff (throttle ends it), smooth moves between cameras, a small shake at touchdown, a Replay button on the landing card. The system setting "reduce motion" turns the fly-around off.
+- Airports: taxi lines, blue taxiway lights at night, parked airliners and a control tower (`src/globe/airfield.ts`). Positions come from OpenStreetMap. The shapes, the choice of occupied stands and the light spacing are made up. Hidden on High, where Google's tiles show the real buildings.
+- `npm run layouts` downloads missing airport layouts into `public/airports/`. Airports without a file have only the runway.
+- Fixed: a parked aircraft could crash with "Landing too hard" when finer terrain loaded under it. It now moves with the ground.
+- Limit: runways follow the terrain data. Where it dips, as at the west end of Los Angeles 6L, the runway bends with it.
+- Checked in headless Chrome on the Mac: pictures by day, dusk and night, Low, Medium and High, cockpit, C172 and P-51D; a full autoland with landing card and replay.
+- Not checked: a real iPad, the slow PC.
+- The live site asks each new browser for a Cesium ion token, because the repo variable `VITE_CESIUM_TOKEN` is not set (README, one-time setup).
+
+### Test steps (Mac, then iPad)
+1. Open the site, close and reopen it once so the new version loads.
+2. Free Flight, A320, Mazatlán, on the runway, Medium. Watch the fly-around, then add throttle.
+3. Free Flight, Mazatlán, "5 NM final". Press L (iPad: ILS). After landing, tap Replay on the card. Tap the screen to skip it.
+4. Same flight at Night: blue taxiway lights and the tower.
+5. Press C (iPad: Camera) a few times: the view glides between chase and orbit.
+6. iPad: Settings, "Test this device", and note the three lines.

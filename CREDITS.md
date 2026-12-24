@@ -12,6 +12,7 @@
 | adsb.lol API | Live aircraft positions | ODbL 1.0 (show "adsb.lol"), 500 requests/day per IP without a key | https://www.adsb.lol/docs/open-data/api/ |
 | Cesium OSM Buildings (ion asset 96188) | 3D buildings on Medium | OpenStreetMap data, ODbL (attribution shown by the Cesium credit bar); free with the ion community tier | https://cesium.com/platform/cesium-ion/content/cesium-osm-buildings/ |
 | OpenStreetMap tiles | 2D map | ODbL, tile usage policy (attribution, no prefetch, no offline) | https://operations.osmfoundation.org/policies/tiles/ |
+| OpenStreetMap airport layouts (`public/airports/`) | Taxi lines, parking stands, tower positions | © OpenStreetMap contributors, ODbL 1.0; these files are a derived database under the same license. Downloaded with the Overpass API | https://www.openstreetmap.org/copyright |
 | Leaflet 1.9.4 | 2D map library | BSD-2-Clause | https://leafletjs.com |
 | A320neo specifications | Flight model | Facts, cited in src/flight/aircraft.ts | Airbus Aircraft Characteristics A320 (2023-05), EASA TCDS A.064 and E.110 |
 | P-51D specifications | Flight model (geometry from the FlightGear JSBSim file, see below) | Facts, cited in src/flight/aircraft.ts | Wright Field and NAA test reports at wwiiaircraftperformance.org, warbirdsresourcegroup.org, mustangsmustangs.com |

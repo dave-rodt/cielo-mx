@@ -14,6 +14,7 @@ import { GlassCockpit } from './globe/glass';
 import { findIls } from './flight/ils';
 import { beforeFrame, terrainState, type SpawnPose } from './globe/globe';
 import { groundAt, tilesReady } from './globe/tiles';
+import { setShadow } from './globe/ground';
 import { AIRPORTS } from './data/airports';
 import { distanceKm } from './globe/geo';
 import type { Controls } from './ui/controls';
@@ -50,6 +51,7 @@ export class Sim {
   // Called when flying or the cockpit view starts or stops (labels change with it, see globe.setLabelMode).
   onView: (flying: boolean, cockpit: boolean) => void = () => {};
   private viewKey = '';
+  onCut: () => void = () => {}; onReplay: (on: boolean) => void = () => {};
   onEvent: (e: FlightEvent) => void = () => {};
   hudExtra: (() => string) | undefined; // more HUD lines (destination, Fly Alongside)
   message = ''; private messageUntil = 0; // short notice shown in the HUD (landing rating, autopilot off)
@@ -75,6 +77,12 @@ export class Sim {
   private apThr = -1; // throttle the autothrottle set last; a different value means the pilot moved the throttle
   private landedAt = -1e9; // airborne seconds at the last rated touchdown
   private wasCrashed = false; private rumbleAt = 0;
+  private intro = 1; // opening shot before a takeoff: 0 at its start, 1 when done
+  private from: { off: Cesium.Cartesian3; dir: Cesium.Cartesian3; up: Cesium.Cartesian3; t: number } | null = null; // the chase camera glides from here
+  private thump = 0; private thumpT = 0; // camera jolt at touchdown, fading out
+  // The last 90 s, 20 times a second, for the landing replay. t = seconds of flying time.
+  private rec: { t: number; lat: number; lon: number; h: number; q: Q }[] = []; private recT = 0; private touchT = -1;
+  private rp: { t: number; end: number; eye: Cesium.Cartesian3; smoke: boolean; done: () => void } | null = null;
 
   private gusts = new Gusts();
   private shakeGen = new Gusts(Math.random, 0.15);
@@ -174,6 +182,7 @@ export class Sim {
       m.place({ lat, lon, h, psi, mslOffset, onGround: false, tasMps: cfg.vappKt * KT / Math.sqrt(sigma), gammaRad: -3 * D, gearDown: true, flapIdx: cfg.flaps.length - 1 });
     }
     this.begin(fromIcao);
+    if (p.kind === 'ground' && !matchMedia('(prefers-reduced-motion: reduce)').matches) { this.intro = 0; if (this.cam !== 'chase') this.setCam('chase'); }
   }
 
   private begin(fromIcao: string) {
@@ -182,7 +191,7 @@ export class Sim {
     this.controls.state.elev = this.controls.state.ail = this.controls.state.rud = 0;
     if (!this.view) this.makeView();
     this.ap.off(); this.ap.ils = null; this.apThr = -1; this.wasCrashed = false; this.message = '';
-    this.landedAt = -1e9;
+    this.landedAt = -1e9; this.intro = 1; this.from = null; this.thump = 0; this.rec = []; this.recT = 0; this.touchT = -1; this.endReplay(false);
     this.trip = { airborneS: 0, maxAltFt: 0, from: fromIcao, distKm: 0 };
     this.running = true; this.paused = false; this.acc = 0; this.last = performance.now();
     this.savePrev(); this.camQ = null;
@@ -191,6 +200,7 @@ export class Sim {
   }
 
   stop() {
+    this.endReplay(false);
     this.running = false; this.view?.destroy(); this.view = null; this.fx?.destroy(); this.fx = null; this.ap.off(); this.cockpit?.update(Cesium.Matrix4.IDENTITY, false, this.model, this.ap);
     this.glass?.destroy(); this.glass = null;
     this.viewer.trackedEntity = undefined;
@@ -208,13 +218,20 @@ export class Sim {
   }
 
   setCam(c: Cam) {
+    const C = Cesium.Cartesian3, cam0 = this.viewer.camera, was = this.cam, outside = (k: Cam) => k === 'chase' || k === 'orbit';
+    // Between the two outside cameras the view glides; every other change is a cut.
+    const off = C.subtract(cam0.positionWC, this.pos, new C()), glide = this.running && was !== c && outside(was) && outside(c) && C.magnitude(off) < 2000;
+    this.from = glide && c === 'chase' ? { off, dir: C.clone(cam0.directionWC), up: C.clone(cam0.upWC), t: 0 } : null;
+    if (this.running && was !== c && !glide) this.onCut();
+    if (c !== 'chase') this.intro = 1;
     this.cam = c; this.camQ = null; this.tower = null; look.reset(); look.active = c === 'cockpit';
     this.resetFov();
     this.viewer.scene.screenSpaceCameraController.enableInputs = c === 'orbit';
     if (c === 'orbit') {
       const k = this.cfg.shape.len / 15.6; // the orbit view starts farther back for bigger aircraft
       this.orbit ??= this.viewer.entities.add({ position: new Cesium.CallbackPositionProperty(() => this.pos, false), point: { pixelSize: 1, color: Cesium.Color.TRANSPARENT } });
-      this.orbit.viewFrom = new Cesium.ConstantProperty(new Cesium.Cartesian3(-45 * k, 0, 14 * k));
+      const enu = Cesium.Matrix4.inverseTransformation(Cesium.Transforms.eastNorthUpToFixedFrame(this.pos), new Cesium.Matrix4());
+      this.orbit.viewFrom = new Cesium.ConstantProperty(glide ? Cesium.Matrix4.multiplyByPointAsVector(enu, off, new C()) : new C(-45 * k, 0, 14 * k));
       this.viewer.trackedEntity = this.orbit;
     } else {
       this.viewer.trackedEntity = undefined;
@@ -229,11 +246,14 @@ export class Sim {
     const inp = this.controls.update(dt);
     this.cond = this.weather.conditions; // once per frame
     this.updateTurbulence(now);
-    if (!this.paused) {
+    if (this.rp) this.tickReplay(dt);
+    else if (!this.paused) {
       this.acc += dt;
       let n = 0;
       for (; this.acc >= STEP && n < 8; n++, this.acc -= STEP) this.step(inp);
       if (n === 8) this.acc = 0;
+      this.recT += dt; const l = this.rec[this.rec.length - 1], m = this.model;
+      if (!l || this.recT - l.t >= 0.05) { this.rec.push({ t: this.recT, lat: m.lat, lon: m.lon, h: m.h, q: m.q }); if (this.rec.length > 1800) this.rec.shift(); }
     }
     this.render();
     sound.update(this.soundState(), dt);
@@ -260,7 +280,11 @@ export class Sim {
     // the curved Earth), and at 0.2 m per step that would take an hour to correct after an in-air start.
     if (g !== undefined) {
       const agl = m.h - this.groundH, lim = Number.isFinite(agl) ? clamp(agl * 0.02, 0.2, 500) : Infinity;
-      this.groundH = Number.isNaN(this.groundH) ? g : this.groundH + clamp(g - this.groundH, -lim, lim);
+      const was = this.groundH;
+      this.groundH = Number.isNaN(was) ? g : was + clamp(g - was, -lim, lim);
+      // Standing still, a changing ground is finer terrain arriving, not a slope: carry the aircraft along. It used to fall onto the new
+      // ground (a P-51 parked at MMGL crashed, "Landing too hard").
+      if (m.onGround && m.out.groundSpeed < 2 && !Number.isNaN(was)) { m.h += this.groundH - was; this.prev.h = m.h; }
     }
     const cd = this.cond!, mean = windAt(cd.profile, m.h + m.mslOffset);
     this.gusts.tau = clamp(150 / Math.max(30, m.out.tas), 0.5, 4); // correlation length about 150 m
@@ -291,7 +315,7 @@ export class Sim {
     t.distKm += distanceKm(lat0 / D, lon0 / D, m.lat / D, m.lon / D);
     if (m.crashed && !this.wasCrashed) { this.wasCrashed = true; sound.crash(); this.controls.rumble(1, 1, 600); this.onEvent({ kind: 'crash', why: m.crashed }); }
     if (!wasGround && m.onGround && !m.crashed && t.airborneS > 5 && t.airborneS - this.landedAt > 3) { // a skip of under 3 s is the same landing
-      this.landedAt = t.airborneS;
+      this.landedAt = t.airborneS; this.touchT = this.recT; this.thump = clamp(sink / 2.5, 0.12, 1); this.thumpT = 0;
       sound.touchdown(sink); this.controls.rumble(Math.min(1, sink / 3), 0.4, 200);
       this.fx?.touchdown(bodyFrame(m.lat, m.lon, m.h, m.q).matrix, performance.now() / 1000, clamp(m.out.groundSpeed / 60, 0.3, 1), clamp((this.sunElevDeg + 6) / 12, 0, 1));
       const e = eulerFromQ(m.q);
@@ -330,11 +354,13 @@ export class Sim {
     const C = Cesium.Cartesian3, m = this.model, o = m.out;
     const turb = clamp(this.turb.edr / 0.5, 0, 1.2) * (m.onGround ? 0.2 : 1);
     const buffet = m.onGround || o.aStall <= 0 ? 0 : clamp((o.alpha - 0.85 * o.aStall) / (0.15 * o.aStall), 0, 1);
-    if (turb + buffet < 0.01) { this.bump = 0; return { dir, up }; }
-    const dt = this.paused ? 0 : this.frameDt, s = this.shakeGen.step(dt, 1), b = this.buffetGen.step(dt, 1);
+    const dt = this.paused ? 0 : this.frameDt; this.thumpT += dt;
+    const jolt = this.thump * Math.exp(-this.thumpT / 0.22);
+    if (turb + buffet + jolt < 0.01) { this.bump = 0; return { dir, up }; }
+    const s = this.shakeGen.step(dt, 1), b = this.buffetGen.step(dt, 1);
     this.bump = Math.min(1, Math.hypot(s[0], s[1], s[2]) * turb * 0.6 + buffet * 0.5);
     const A = 0.006 * turb * gain, B = 0.003 * buffet * gain; // turbulence up to about 0.35 degrees at severe
-    const x = s[0] * A + b[0] * B, y = s[1] * A + b[1] * B, r = s[2] * A * 2 + b[2] * B;
+    const x = s[0] * A + b[0] * B, y = s[1] * A + b[1] * B + jolt * 0.012 * Math.sin(this.thumpT * 38) * gain, r = s[2] * A * 2 + b[2] * B;
     const right = C.cross(dir, up, sRight);
     C.add(C.multiplyByScalar(right, x, sTmp), C.multiplyByScalar(up, y, sTmp2), sTmp);
     const d = C.normalize(C.add(dir, sTmp, sOutDir), sOutDir);
@@ -345,11 +371,13 @@ export class Sim {
 
   private render() {
     const m = this.model, p = this.prev, a = this.paused ? 1 : clamp(this.acc / STEP, 0, 1);
-    const lat = p.lat + (m.lat - p.lat) * a, lon = p.lon + (m.lon - p.lon) * a, h = p.h + (m.h - p.h) * a, q = qNlerp(p.q, m.q, a);
+    const rp = this.replayPose();
+    const { lat, lon, h, q } = rp ?? { lat: p.lat + (m.lat - p.lat) * a, lon: p.lon + (m.lon - p.lon) * a, h: p.h + (m.h - p.h) * a, q: qNlerp(p.q, m.q, a) };
     let f = bodyFrame(lat, lon, h, q);
     Cesium.Cartesian3.clone(f.pos, this.pos); Cesium.Matrix4.clone(f.matrix, this.bodyMatrix);
+    setShadow(this.pos, q, rp ? Math.max(0, h - this.groundH - this.cfg.gear.cgHeightM) : m.out.aglM, this.cfg.shape.len, this.cfg.wingspanM);
     // From the cockpit the WWII fighters keep their nose and wings in view; the jets' cabin hides the airframe.
-    const inCockpit = !this.camOverride && this.cam === 'cockpit';
+    const inCockpit = !this.camOverride && this.cam === 'cockpit' && !rp;
     if (this.viewKey !== `t${inCockpit}`) { this.viewKey = `t${inCockpit}`; this.onView(true, inCockpit); }
     const ownCockpit = !!this.cfg.model?.interior; // a 3D model with its own cockpit: the camera sits inside it
     const vis = !inCockpit || !!this.cfg.prop || ownCockpit;
@@ -363,6 +391,7 @@ export class Sim {
     if (inCockpit && !ownCockpit) this.cockpit ??= new CockpitView(this.viewer.scene, this.cfg);
     this.cockpit?.update(f.matrix, inCockpit, m, this.ap);
     const C = Cesium.Cartesian3, cam = this.viewer.camera;
+    if (rp) { this.watch(this.rp!.eye, 1.5); return; }
     if (this.camOverride) { /* the camera belongs to someone else */ }
     else if (this.cam === 'chase') {
       // The camera's attitude lags the aircraft's (CHASE_LAG_S). The camera sits at a fixed offset in that lagging frame,
@@ -373,8 +402,9 @@ export class Sim {
       const t = 0.09, c = Math.cos(t), s = Math.sin(t);
       const dir = C.fromElements(f.ex.x * c + f.ez.x * s, f.ex.y * c + f.ez.y * s, f.ex.z * c + f.ez.z * s, sDir);
       const up = C.fromElements(-f.ez.x * c + f.ex.x * s, -f.ez.y * c + f.ex.y * s, -f.ez.z * c + f.ex.z * s, sUp);
+      const dst = f.at(this.cfg.view.chase, sDst); this.glideIn(dst, dir, up);
       const sh = this.shakeView(dir, up, 1);
-      cam.setView({ destination: f.at(this.cfg.view.chase, sDst), orientation: { direction: sh.dir, up: sh.up } });
+      cam.setView({ destination: dst, orientation: { direction: sh.dir, up: sh.up } });
     }
     else if (this.cam === 'cockpit') {
       // Looking 7° down by default (taste value), so the instrument panel shows under the view ahead.
@@ -401,19 +431,76 @@ export class Sim {
     return { oatC: isa(m.h + m.mslOffset, this.cond?.dT ?? 0).T - 273.15, utcSec: utc, localSec: ((utc + m.lon * 180 / Math.PI * 240) % 86400 + 86400) % 86400 };
   }
 
+  // The way into the chase view: the opening shot before a takeoff (half a turn around the aircraft; opening the throttle ends it early), or a
+  // short glide from the orbit view. Changes the chase camera's position, direction and up in place.
+  private glideIn(dst: Cesium.Cartesian3, dir: Cesium.Cartesian3, up: Cesium.Cartesian3) {
+    const C = Cesium.Cartesian3, dt = this.frameTime, ease = (x: number) => x * x * (3 - 2 * x);
+    if (this.intro < 1) {
+      this.intro = Math.min(1, this.intro + dt / (this.inp.throttle > 0.05 ? 0.9 : 6));
+      const s = 1 - ease(this.intro), axis = C.normalize(this.pos, new C()), dist = C.distance(dst, this.pos);
+      const target = C.add(dst, C.multiplyByScalar(dir, dist, new C()), new C()); // what the chase camera looks at, beside the aircraft
+      const R = Cesium.Matrix3.fromQuaternion(Cesium.Quaternion.fromAxisAngle(axis, 2.6 * s)), arm = C.subtract(dst, target, new C());
+      C.add(target, C.multiplyByScalar(Cesium.Matrix3.multiplyByVector(R, arm, arm), 1 - 0.25 * s, arm), dst);
+      C.normalize(C.subtract(target, dst, dir), dir);
+      const right = C.normalize(C.cross(dir, axis, new C()), new C()), level = C.cross(right, dir, new C());
+      C.normalize(C.lerp(up, level, Math.min(1, s * 8), up), up);
+    } else if (this.from) {
+      const g = this.from; g.t = Math.min(1, g.t + dt / 0.9); const s = ease(g.t);
+      C.add(this.pos, C.lerp(g.off, C.subtract(dst, this.pos, new C()), s, new C()), dst);
+      C.normalize(C.lerp(g.dir, dir, s, dir), dir); C.lerp(g.up, up, s, up);
+      C.normalize(C.subtract(up, C.multiplyByScalar(dir, C.dot(up, dir), new C()), up), up);
+      if (g.t >= 1) this.from = null;
+    }
+  }
+
+  // Landing replay: from 9 s before the touchdown to 6 s after, seen from beside the runway. done runs when it ends or is skipped.
+  replay(done: () => void): boolean {
+    const r = this.rec, t0 = this.touchT - 9, at = r.find(x => x.t >= this.touchT), next = r.find(x => x.t >= this.touchT + 1);
+    if (!this.running || this.touchT < 0 || !at || !next || r[0].t > t0) return false;
+    const trk = Math.atan2((next.lon - at.lon) * Math.cos(at.lat), next.lat - at.lat), L = this.cfg.shape.len;
+    const spot = (ahead: number, left: number) => new Cesium.Cartographic(at.lon + (ahead * Math.sin(trk) - left * Math.cos(trk)) / (6371000 * Math.cos(at.lat)), at.lat + (ahead * Math.cos(trk) + left * Math.sin(trk)) / 6371000);
+    const c = spot(L * 2.5, 45 + L * 0.5), g = at.h - this.cfg.gear.cgHeightM; c.height = Math.max(g, Math.min(g + 6, this.viewer.scene.globe.getHeight(c) ?? g)) + 3;
+    this.rp = { t: t0, end: Math.min(this.touchT + 6, r[r.length - 1].t), eye: Cesium.Cartographic.toCartesian(c), smoke: false, done };
+    this.viewer.trackedEntity = undefined; this.viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+    this.onCut(); this.onReplay(true); return true;
+  }
+  endReplay(tell = true) {
+    const r = this.rp; if (!r) return;
+    this.rp = null; this.onReplay(false); if (!tell) return;
+    this.setCam(this.cam); this.onCut(); this.last = performance.now(); r.done();
+  }
+  private tickReplay(dt: number) {
+    const r = this.rp!; r.t += dt;
+    if (!r.smoke && r.t >= this.touchT) {
+      r.smoke = true; const p = this.replayPose()!; sound.touchdown(1);
+      this.fx?.touchdown(bodyFrame(p.lat, p.lon, p.h, p.q).matrix, performance.now() / 1000, 1, clamp((this.sunElevDeg + 6) / 12, 0, 1));
+    }
+    if (r.t >= r.end) this.endReplay();
+  }
+  private replayPose() {
+    if (!this.rp) return null;
+    const r = this.rec, t = this.rp.t, i = Math.max(1, r.findIndex(x => x.t >= t)), a = r[i - 1], b = r[i], k = clamp((t - a.t) / (b.t - a.t), 0, 1);
+    return { lat: a.lat + (b.lat - a.lat) * k, lon: a.lon + (b.lon - a.lon) * k, h: a.h + (b.h - a.h) * k, q: qNlerp(a.q, b.q, k) };
+  }
+
   // Tower view: from 40 m above the nearest airport, looking at the aircraft, zooming in as it gets farther away.
   private towerView() {
-    const C = Cesium.Cartesian3, cam = this.viewer.camera;
+    const C = Cesium.Cartesian3;
     if (!this.tower) {
       const m = this.model; let best = AIRPORTS[0], bd = Infinity;
       for (const a of AIRPORTS) { const d = distanceKm(m.lat / D, m.lon / D, a.lat, a.lon); if (d < bd) { bd = d; best = a; } }
       const c = Cesium.Cartographic.fromDegrees(best.lon, best.lat), g = this.viewer.scene.globe.getHeight(c) ?? best.elevM;
       this.tower = C.fromDegrees(best.lon, best.lat, g + 40);
     }
-    const dir = C.normalize(C.subtract(this.pos, this.tower, sDir), sDir), dist = C.distance(this.pos, this.tower);
-    const upW = C.normalize(this.tower, sUp), right = C.normalize(C.cross(dir, upW, sRight), sRight), up = C.cross(right, dir, sTmp);
+    this.watch(this.tower, 4);
+  }
+  // Look at the aircraft from a fixed point. The aircraft fills 1 / wide of the view's height.
+  private watch(eye: Cesium.Cartesian3, wide: number) {
+    const C = Cesium.Cartesian3, cam = this.viewer.camera;
+    const dir = C.normalize(C.subtract(this.pos, eye, sDir), sDir), dist = C.distance(this.pos, eye);
+    const upW = C.normalize(eye, sUp), right = C.normalize(C.cross(dir, upW, sRight), sRight), up = C.cross(right, dir, sTmp);
     const f = cam.frustum;
-    if (f instanceof Cesium.PerspectiveFrustum) f.fov = clamp(2 * Math.atan(this.cfg.shape.len * 4 / Math.max(1, dist)), 2 * D, 60 * D);
-    cam.setView({ destination: this.tower, orientation: { direction: dir, up } });
+    if (f instanceof Cesium.PerspectiveFrustum) f.fov = clamp(2 * Math.atan(this.cfg.shape.len * wide / Math.max(1, dist)), 2 * D, 60 * D);
+    cam.setView({ destination: eye, orientation: { direction: dir, up } });
   }
 }

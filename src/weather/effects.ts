@@ -4,6 +4,7 @@ import type { Conditions } from './weather';
 import type { CloudLayer } from './awc';
 import { mulberry32 } from './turbulence';
 import { windAt } from './wind';
+import { GROUND_GLSL, localFrame, setShadowSun, shadow, sun as sunAt } from '../globe/ground';
 import { PRESETS, type PresetName } from '../core/presets';
 import { Deck, DECK_THICK_M } from './deck';
 
@@ -23,7 +24,8 @@ const fogDaylight = (sunElevDeg: number) => Math.min(1, Math.max(0.04, 0.04 + (s
 export const groundLight = (sunElevDeg: number) => Math.min(1, Math.max(0, Math.sin(sunElevDeg * Math.PI / 180)) * 0.9 + 0.3);
 
 // Soft cloud puff (white; alpha is a radial falloff broken up by two octaves of value noise), drawn once. Taste values.
-export function puffImage(): string {
+// shaded: lit from above on its bumps, for clouds; plain white for smoke.
+export function puffImage(shaded = false): string {
   const N = 128, G = 17, c = document.createElement('canvas'); c.width = c.height = N;
   const g = c.getContext('2d')!, img = g.createImageData(N, N), rnd = mulberry32(7), lat = Array.from({ length: G * G }, () => rnd());
   const vn = (x: number, y: number) => {
@@ -31,18 +33,19 @@ export function puffImage(): string {
     const at = (a: number, b: number) => lat[(b % G) * G + (a % G)];
     return (at(i, j) * (1 - sx) + at(i + 1, j) * sx) * (1 - sy) + (at(i, j + 1) * (1 - sx) + at(i + 1, j + 1) * sx) * sy;
   };
+  const bump = (x: number, y: number) => 0.6 * vn(x / N * 4, y / N * 4) + 0.4 * vn(x / N * 9, y / N * 9);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const u = (x + 0.5) / N * 2 - 1, v = (y + 0.5) / N * 2 - 1, r = Math.hypot(u, v);
-    const n = 0.6 * vn(x / N * 4, y / N * 4) + 0.4 * vn(x / N * 9, y / N * 9);
+    const n = bump(x, y), lum = shaded ? Math.min(255, Math.max(150, 255 * (0.9 - 0.13 * v + 0.9 * (n - bump(x, Math.max(0, y - 5)))))) : 255;
     let a = Math.min(1, Math.max(0, (1 - r) * 1.7 - 0.2 + (n - 0.5) * 0.9)); a = a * a * (3 - 2 * a);
-    const k = (y * N + x) * 4; img.data[k] = img.data[k + 1] = img.data[k + 2] = 255; img.data[k + 3] = Math.round(a * 255);
+    const k = (y * N + x) * 4; img.data[k] = img.data[k + 1] = img.data[k + 2] = lum; img.data[k + 3] = Math.round(a * 255);
   }
   g.putImageData(img, 0, 0); return c.toDataURL();
 }
 
 export class WeatherFx {
   // Cumulus: each cloud is about a dozen soft sprites piled on a flat base (Cesium's CloudCollection looked speckled up close).
-  private clouds: Cesium.BillboardCollection; private puff = puffImage();
+  private clouds: Cesium.BillboardCollection; private puff = puffImage(true);
   // Clouds drift with the wind at their altitude. Each layer keeps the distance (m) it has drifted east and north; cloud cells are
   // fixed in the drifting frame, so the same cell always gives the same cloud.
   private drift = [{ e: 0, n: 0 }, { e: 0, n: 0 }, { e: 0, n: 0 }]; private drift0 = [{ e: 0, n: 0 }, { e: 0, n: 0 }, { e: 0, n: 0 }];
@@ -67,21 +70,32 @@ export class WeatherFx {
     viewer.scene.preUpdate.addEventListener(() => this.frame());
     // Fog is drawn by a material on the globe: it shades only the ground, so the aircraft and clouds stay sharp.
     // The material is blended over the imagery with alpha = fog amount (see setFog).
-    this.fogMat = new Cesium.Material({ fabric: { type: 'CieloFog', uniforms: { invVis: 0, fogColor: new Cesium.Cartesian3(0.8, 0.82, 0.85) },
+    this.fogMat = new Cesium.Material({ fabric: { type: 'CieloFog', uniforms: { invVis: 0, fogColor: new Cesium.Cartesian3(0.8, 0.82, 0.85),
+      cam: new Cesium.Cartesian3(), rot: [1, 0, 0, 0, 1, 0, 0, 0, 1], shPos: new Cesium.Cartesian2(), shDir: new Cesium.Cartesian2(0, 1), shSize: new Cesium.Cartesian4(30, 30, 0.5, 0) },
       // Cesium lights the globe after this material, and with terrain normals that shades slopes. Fog does not get darker on a
       // slope facing away from the sun, so divide out the same light factor Cesium applies (GlobeFS.glsl, ENABLE_VERTEX_LIGHTING,
       // with Globe defaults lambertDiffuseMultiplier 0.9 and vertexShadowDarkness 0.3).
       // The surface normal is read from column 2 of tangentToEyeMatrix. The shader text must not name the normal field directly:
       // Cesium scans material text for it (Globe.js makeShadersDirty) and then drops the material when terrain has no normals,
       // and throws while terrain is still loading.
-      source: `czm_material czm_getMaterial(czm_materialInput materialInput) {
+      // Under the fog: close-up detail and the aircraft's shadow (ground.ts), as a dark or light layer of its own (color g, alpha ga).
+      source: GROUND_GLSL + `czm_material czm_getMaterial(czm_materialInput materialInput) {
         czm_material m = czm_getDefaultMaterial(materialInput);
         float s = length(materialInput.positionToEyeEC) * invVis;
         m.diffuse = fogColor;
         #ifdef ENABLE_VERTEX_LIGHTING
         m.diffuse /= max(0.05, clamp(czm_getLambertDiffuse(czm_lightDirectionEC, materialInput.tangentToEyeMatrix[2]) * 0.9 + 0.3, 0.0, 1.0));
         #endif
-        m.alpha = clamp(1.0 - exp(-3.912 * s * s), 0.0, 1.0); return m; }` } });
+        float fa = clamp(1.0 - exp(-3.912 * s * s), 0.0, 1.0), d = length(materialInput.positionToEyeEC);
+        if (d < 2500.0) {
+          vec2 p = (cam + rot * (czm_inverseViewRotation * -materialInput.positionToEyeEC)).xy;
+          float n = gd_detail(p, d) * (1.0 - materialInput.waterMask), sh = gd_shadow(p, shPos, shDir, shSize);
+          vec3 g = n > 0.0 ? vec3(0.78, 0.74, 0.58) : vec3(0.10, 0.12, 0.05);
+          float da = min(0.42, abs(n) * 0.62), ga = 1.0 - (1.0 - da) * (1.0 - sh); g = g * da * (1.0 - sh) / max(ga, 0.001);
+          float al = 1.0 - (1.0 - ga) * (1.0 - fa);
+          m.diffuse = (g * ga * (1.0 - fa) + m.diffuse * fa) / max(al, 0.001); fa = al;
+        }
+        m.alpha = fa; return m; }` } });
     viewer.scene.globe.material = this.fogMat;
     viewer.scene.globe.enableLighting = true; // real sun position lights the globe, night side is dark
   }
@@ -112,8 +126,10 @@ export class WeatherFx {
   // Runs every frame before Cesium updates its fog (used for tile culling only). Cesium multiplies density by
   // (1 - |cos of the angle to the vertical|); divide that back out (not below 0.3).
   private frame() {
+    if (this.sky) { Cesium.Matrix4.fromTranslation(this.viewer.camera.positionWC, this.sky.modelMatrix); const k = this.skyMat!.uniforms, w = this.skyWind, t = performance.now() / 1000; k.rot = Cesium.Matrix3.toArray(localFrame(this.viewer.camera.positionWC).rot); k.drift = new Cesium.Cartesian2(w[1] * t / 9000 % 512, w[0] * t / 9000 % 512); }
     if (this.dome?.show) Cesium.Matrix4.fromTranslation(this.viewer.camera.positionWC, this.dome.modelMatrix); // the dome moves with the camera
-    const cam = this.viewer.camera, f = this.viewer.scene.fog;
+    const cam = this.viewer.camera, f = this.viewer.scene.fog, lf = localFrame(cam.positionWC), u = this.fogMat.uniforms;
+    u.cam = lf.cam; u.rot = Cesium.Matrix3.toArray(lf.rot); u.shPos = shadow.pos; u.shDir = shadow.dir; u.shSize = shadow.size;
     const n = Cesium.Cartesian3.normalize(cam.positionWC, new Cesium.Cartesian3());
     const tilt = 1 - Math.abs(Cesium.Cartesian3.dot(cam.directionWC, n));
     f.density = 2.0 * this.invVis / Math.max(0.3, tilt);
@@ -142,8 +158,35 @@ export class WeatherFx {
     // black disc next to the sun (seen 2026-12-09, new moon). A real thin crescent is lost in the glare, so hide it then.
     const moon = Cesium.Cartesian3.normalize(Cesium.Matrix3.multiplyByVector(m, Cesium.Simon1994PlanetaryPositions.computeMoonPositionInEarthInertialFrame(jd), new Cesium.Cartesian3()), new Cesium.Cartesian3());
     this.dusk(sun, up);
+    const east = Cesium.Cartesian3.normalize(Cesium.Cartesian3.cross(Cesium.Cartesian3.UNIT_Z, up, new Cesium.Cartesian3()), new Cesium.Cartesian3()), north = Cesium.Cartesian3.cross(up, east, new Cesium.Cartesian3());
+    setShadowSun(Math.atan2(Cesium.Cartesian3.dot(sun, east), Cesium.Cartesian3.dot(sun, north)), this.sunElevDeg);
     if (this.viewer.scene.moon) this.viewer.scene.moon.show = Math.acos(Math.min(1, Cesium.Cartesian3.dot(sun, moon))) * 180 / Math.PI > 25;
     this.tint();
+  }
+
+  // High thin cloud and horizon haze, on a dome that follows the camera. The amount of high cloud comes from Open-Meteo's model (cloud_cover_high,
+  // above 8 km); its streaks are made up. The haze blends the sky at the horizon into the ground's fog color, more of it in poor visibility.
+  private sky: Cesium.Primitive | null = null; private skyMat: Cesium.Material | null = null; private skyWind = [0, 0];
+  private highSky(cond: Conditions) {
+    if (!this.sky) {
+      this.skyMat = new Cesium.Material({ translucent: true, fabric: { type: 'CieloHighSky', uniforms: { rot: [1, 0, 0, 0, 1, 0, 0, 0, 1], drift: new Cesium.Cartesian2(), amount: 0, haze: 0, light: new Cesium.Cartesian3(1, 1, 1), hazeColor: new Cesium.Cartesian3(0.8, 0.85, 0.9) }, source: GROUND_GLSL + `
+        float hs_f(vec2 p) { return gd_n(p) + 0.5 * gd_n(p * 2.1 + 5.0) + 0.27 * gd_n(p * 4.3 + 9.0) + 0.15 * gd_n(p * 8.9); }
+        czm_material czm_getMaterial(czm_materialInput m) {
+          czm_material o = czm_getDefaultMaterial(m);
+          vec3 d = rot * normalize(czm_inverseViewRotation * -m.positionToEyeEC);
+          vec2 q = mat2(0.82, 0.57, -0.57, 0.82) * (d.xy / max(d.z, 0.06) * 1.3 + drift); // on a flat layer overhead, turned so the streaks run aslant
+          float wisp = hs_f(vec2(q.x * 0.55, q.y * 2.4) + 1.6 * vec2(gd_n(q * 0.9), gd_n(q * 0.9 + 31.0))), field = gd_n(q * 0.45 + 17.0) + 0.5;
+          float a = smoothstep(0.55 - amount * 0.9, 1.35 - amount * 0.7, wisp + field) * (0.25 + 0.45 * amount) * smoothstep(0.05, 0.28, d.z) * step(0.01, amount);
+          float h = haze * exp(-abs(d.z) * 16.0);
+          float al = 1.0 - (1.0 - a) * (1.0 - h);
+          o.diffuse = vec3(0.0); o.emission = czm_gammaCorrect((light * a * (1.0 - h) + hazeColor * h) / max(al, 0.001)); o.alpha = al; return o; }` } });
+      this.sky = this.viewer.scene.primitives.add(new Cesium.Primitive({ asynchronous: false,
+        geometryInstances: new Cesium.GeometryInstance({ id: 'highsky', geometry: new Cesium.EllipsoidGeometry({ radii: new Cesium.Cartesian3(8e5, 8e5, 8e5), vertexFormat: Cesium.MaterialAppearance.MaterialSupport.BASIC.vertexFormat }) }),
+        appearance: new Cesium.MaterialAppearance({ material: this.skyMat, flat: true, translucent: true, closed: false, materialSupport: Cesium.MaterialAppearance.MaterialSupport.BASIC, renderState: { cull: { enabled: false }, depthTest: { enabled: true }, depthMask: false, blending: Cesium.BlendingState.ALPHA_BLEND } }) }), this.dome ? 1 : 0);
+    }
+    const u = this.skyMat!.uniforms;
+    u.amount = cond.cirrusPct / 100; u.haze = Math.min(0.85, 0.3 + 6000 / this.visM); u.light = new Cesium.Cartesian3(...this.light.map(v => Math.min(1, v)) as [number, number, number]); u.hazeColor = this.fogMat.uniforms.fogColor;
+    this.skyWind = windAt(cond.profile, 9000);
   }
 
   // Twilight. Cesium's sky goes black the moment the sun sets. So from 4 degrees above the horizon a dome of our own fades in over it:
@@ -190,7 +233,8 @@ export class WeatherFx {
   // eye to Cesium's sky near the horizon.
   private tint() {
     const c = Math.min(1, Math.max(0, Math.log10(this.visM / 3000)));
-    const w = Math.min(1, Math.max(0, (12 - this.sunElevDeg) / 12)), b = fogDaylight(this.sunElevDeg);
+    // Warm toward sunset, then cool again: by 5 degrees below the horizon only blue sky light is left.
+    const e = this.sunElevDeg, w = Math.min(1, Math.max(0, (12 - e) / 12)) * Math.min(1, Math.max(-0.25, (e + 5) / 5)), b = fogDaylight(this.sunElevDeg);
     const mix = (gray: number, blue: number, warm: number) => Math.min(1, (gray + (blue - gray) * c) * (1 + (warm - 1) * w)) * b;
     this.fogMat.uniforms.fogColor = new Cesium.Cartesian3(mix(0.80, 0.70, 1.3), mix(0.82, 0.80, 0.97), mix(0.85, 0.91, 0.68));
     setTileLook(this.invVis, this.fogMat.uniforms.fogColor, Math.max(0.035, b)); // the 3D tiles get the same fog and daylight
@@ -223,6 +267,7 @@ export class WeatherFx {
 
   // Called about once a second: advance each layer's drift by the wind at its altitude, then move the sprites.
   driftClouds(cond: Conditions) {
+    this.highSky(cond);
     const now = performance.now(), dt = Math.min(5, (now - this.lastDriftAt) / 1000); this.lastDriftAt = now;
     cond.clouds.slice(0, 3).forEach((layer, li) => {
       const w = windAt(cond.profile, cond.groundElevM + layer.baseM + 300); // NED: north, east
@@ -282,11 +327,11 @@ export class WeatherFx {
       }
     });
     cands.sort((a, b) => a.d - b.d); // nearest first, so the cap removes the far ones
-    // Each cloud: 9-13 sprites in a dome on a flat base, more of them low and near the middle, smaller toward the top.
-    // The base sprites are darker. Sizes and shades are taste values. Far sprites fade out before the reach.
+    // Each cloud: 13-18 sprites in a dome on a flat base, more of them low and near the middle, smaller toward the top.
+    // The base sprites are darker, the sunny side is brighter. Sizes and shades are taste values. Far sprites fade out before the reach.
     const sprites: (typeof this.meta[number] & { size: number; d: number })[] = [];
     for (const c of cands.slice(0, Math.floor(p.cloudMax / 2))) {
-      const w = 1300 + c.rnd() * 1500, h = w * (0.5 + c.rnd() * 0.3), n = 9 + Math.floor(c.rnd() * 5);
+      const w = 1300 + c.rnd() * 1500, h = w * (0.5 + c.rnd() * 0.3), n = 13 + Math.floor(c.rnd() * 6);
       const baseMsl = cond.groundElevM + c.layer.baseM;
       for (let k = 0; k < n; k++) {
         const ang = c.rnd() * 2 * Math.PI, rr = Math.sqrt(c.rnd()) * 0.36, t = Math.pow(c.rnd(), 1.3) * (1 - rr * 1.4);
@@ -294,7 +339,7 @@ export class WeatherFx {
         const lat = c.lat + oy / M_PER_DEG, lon = c.lon + ox / (M_PER_DEG * COS_LAT);
         const z = baseMsl + size * 0.36 + Math.max(0, t) * (h - size * 0.5) - mslOffset;
         const dr = this.drift[c.li], d = Math.hypot((lat + dr.n / M_PER_DEG - latDeg) * M_PER_DEG, (lon + dr.e / (M_PER_DEG * COS_LAT) - lonDeg) * M_PER_DEG * COS_LAT);
-        sprites.push({ li: c.li, lat, lon, z, shade: Math.min(1, Math.max(0, t) * 1.3), haze: 1 - Math.exp(-3.912 * (d / Math.max(300, cond.visM)) ** 2), size, d: Math.hypot(d, z - camH) });
+        sprites.push({ li: c.li, lat, lon, z, shade: Math.min(1, Math.max(0, Math.max(0, t) * 1.1 + 0.55 * (ox * Math.sin(sunAt.az) + oy * Math.cos(sunAt.az)) / w + 0.1)), haze: 1 - Math.exp(-3.912 * (d / Math.max(300, cond.visM)) ** 2), size, d: Math.hypot(d, z - camH) });
       }
     }
     // Far to near, so the sprites blend in roughly the right order (one draw call, in insertion order).

@@ -184,13 +184,13 @@ export class Menu {
 
   // Card after a landing or a crash. A landing card closes by itself, so you can taxi on.
   private cardTimer = 0;
-  result(r: { title: string; score?: number; lines: [string, string][]; crash?: boolean }) {
+  result(r: { title: string; score?: number; lines: [string, string][]; crash?: boolean; replay?: () => boolean }) {
     const el = $('result'), stars = r.score === undefined ? 0 : r.score >= 90 ? 3 : r.score >= 70 ? 2 : r.score >= 45 ? 1 : 0;
     el.className = 'on' + (r.crash ? ' crash' : '');
     el.innerHTML = (r.crash ? '' : `<div class="stars" aria-label="${stars} of 3 stars">${'★★★'.split('').map((c, i) => `<i class="${i < stars ? 'on' : ''}">${c}</i>`).join('')}</div>`) +
       `<h2>${esc(r.title)}</h2>` + r.lines.map(([k, v]) => `<div class="ln"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('') +
-      `<div class="bt"><button class="btn pri" data-r="again">Fly again</button><button class="btn" data-r="${r.crash ? 'home' : 'close'}">${r.crash ? 'Main menu' : 'Continue'}</button></div>`;
-    el.querySelectorAll<HTMLButtonElement>('[data-r]').forEach(b => { b.onclick = () => { el.classList.remove('on'); if (b.dataset.r === 'again') this.h.restart(); if (b.dataset.r === 'home') this.goHome(); }; });
+      `<div class="bt"><button class="btn pri" data-r="again">Fly again</button>${r.replay ? '<button class="btn" data-r="replay">Replay</button>' : ''}<button class="btn" data-r="${r.crash ? 'home' : 'close'}">${r.crash ? 'Main menu' : 'Continue'}</button></div>`;
+    el.querySelectorAll<HTMLButtonElement>('[data-r]').forEach(b => { b.onclick = () => { el.classList.remove('on'); if (b.dataset.r === 'again') this.h.restart(); if (b.dataset.r === 'replay') r.replay!(); if (b.dataset.r === 'home') this.goHome(); }; });
     clearTimeout(this.cardTimer); if (!r.crash) this.cardTimer = window.setTimeout(() => el.classList.remove('on'), 15000);
   }
 

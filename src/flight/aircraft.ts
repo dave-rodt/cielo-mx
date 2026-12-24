@@ -80,7 +80,7 @@ export const A320: AircraftConfig = {
   id: 'a320', name: 'Airbus A320neo', short: 'A320neo', autopilot: true, autoland: true, vappKt: 135,
   card: { role: 'Twin-jet airliner', stats: [['Max Mach', '0.82'], ['Max altitude', '39,100 ft'], ['Wingspan', '35.8 m']] },
   view: { eye: [13.22, -0.45, -1.76], chase: [-70, 0, -16], windowDeg: [-12, 18] },
-  model: { url: 'models/a320neo.glb', cg: [-2.97, -0.36], interior: true, hideInside: ['Windsheild'] }, // the outer windshield is opaque
+  model: { url: 'models/a320neo.glb', cg: [-2.97, -0.36], interior: true, hideInside: ['Windsheild'], paint: { names: /Fuse-Main|Fuse-Placards|Static-Elements|^DefaultWhite$|^engine-LEAP_/, rough: 0.3, metal: 0 } }, // the outer windshield is opaque
   // From A320-common.xml light offsets (that file's own 0.831 m up included): wingtips, tail cone, beacons on top and under
   // the fuselage, landing lights under the wing roots, taxi light on the nose gear.
   lights: { nav: [[-4.86, -16.65, -1.51], [-4.86, 16.65, -1.51], [-21.77, 0, -1.86]], strobes: [[-5.01, -16.73, -1.51], [-5.01, 16.73, -1.51], [-21.77, 0, -1.86]],
@@ -127,7 +127,7 @@ export const C172: AircraftConfig = {
   prop: { powerW: 160 * HP, sigmaCrit: 1, diaM: 75 * 0.0254, eff: 0.59 },
   view: { eye: [-0.231, -0.21, -0.546], chase: [-13, 0, -3.2], windowDeg: [-8, 16] },
   shape: { len: 8.2, r: 0.6, span: 11.0, chord: 1.5, sweepDeg: 0, wingX: -0.5, wingZ: -0.75, engines: 'nose', tTail: false, finH: 1.5, accent: '#1d3f8a' },
-  model: { url: 'models/c172p.glb', cg: [0.129, -0.273], interior: true, hideInside: ['Propeller.Fast'] },
+  model: { url: 'models/c172p.glb', cg: [0.129, -0.273], interior: true, hideInside: ['Propeller.Fast'], paint: { names: /^exterior-parts|^external_mat/, rough: 0.3, metal: 0 } },
   // From c172p.xml light offsets and the beacon, landing and taxi light objects in c172-common.ac, turned by the model's
   // 3 degree pitch offset: wingtips, tail, beacon on the fin top, landing and taxi lights in the left wing's leading edge.
   lights: { nav: [[0.05, -5.66, -0.81], [0.05, 5.66, -0.81], [-5.92, 0, -1.56]], strobes: [[0.01, -5.66, -0.81], [0.01, 5.66, -0.81]],
@@ -171,7 +171,7 @@ export const P51: AircraftConfig = {
   card: { role: 'WWII fighter', stats: [['Top speed', '384 kt'], ['Climb', '3,410 ft/min'], ['Power', '1,490 hp']] },
   prop: { powerW: 1490 * HP, sigmaCrit: 0.448, diaM: (11 + 2 / 12) * FT, eff: 0.8 },
   view: { eye: [P51_CG[0] - 3.28972, 0, P51_CG[1] - 0.675], chase: [-20, 0, -5], windowDeg: [-8, 90] },
-  model: { url: 'models/p51d.glb', cg: P51_CG, interior: true, hideInside: ['PropellerDisk'] },
+  model: { url: 'models/p51d.glb', cg: P51_CG, interior: true, hideInside: ['PropellerDisk'], paint: { names: /fus-texture|wing-texture/, rough: 0.34, metal: 0.55 } },
   // From P-51D-25-NA.xml light offsets: wingtips, tail, landing light in the left wheel well. No strobes or beacon (1940s).
   lights: { nav: [[-0.03, -5.67, -0.02], [-0.04, 5.67, -0.04], [-6.54, 0, -0.43]], landing: [[0.09, -0.88, 0.57]] },
   shape: { len: 9.83, r: 0.65, span: 11.28, chord: 2.0, sweepDeg: 0, wingX: 0.6, wingZ: 0.45, engines: 'nose', tTail: false, finH: 1.6, accent: '#c62828', body: '#c3c9cf' },

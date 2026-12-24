@@ -3,7 +3,7 @@ import 'cesium/Build/Cesium/Widgets/widgets.css';
 import { AIRPORTS, REQUIRED } from './data/airports';
 import { PRESETS, DEFAULT_PRESET, type PresetName } from './core/presets';
 import { startStats } from './core/stats';
-import { createViewer, applyPreset, showRunways, setRunwayDaylight, setRunwayLights, setLabelMode, setCityLightsSun, setGlareSun, spawn } from './globe/globe';
+import { createViewer, applyPreset, showRunways, setRunwayDaylight, setRunwayLights, setLabelMode, updateAirportLabels, setCityLightsSun, setGlareSun, spawn } from './globe/globe';
 import { Sim } from './sim';
 import { Controls } from './ui/controls';
 import { Hud } from './ui/hud';
@@ -140,7 +140,7 @@ function start() {
     const t = sim.trip, base = { date: new Date().toISOString().slice(0, 16).replace('T', ' '), aircraft: sim.cfg.short, from: t.from, minutes: Math.round(t.airborneS / 60), maxAltFt: Math.round(t.maxAltFt / 100) * 100 };
     if (e.kind === 'landing') {
       const r = e.result, w = r.runway;
-      const card = () => menu.result({ title: r.grade, score: r.score, lines: [['Score', `${r.score}/100`], ['Touchdown', `${r.fpm} ft/min`],
+      const card = () => menu.result({ title: r.grade, replay: () => sim.replay(card), score: r.score, lines: [['Score', `${r.score}/100`], ['Touchdown', `${r.fpm} ft/min`],
         ...(w ? [['Runway', `${w.airport} ${w.id}`], ['Past the threshold', `${w.pastThresholdM} m`], ['Off center', `${Math.abs(w.offCenterM)} m ${w.offCenterM >= 0 ? 'right' : 'left'}`]] as [string, string][] : [['Runway', 'None']] as [string, string][])] });
       // Wait until the plane has slowed to about 30 kt: the card covers the runway while you still steer. A touch-and-go shows none.
       const m = sim.model; clearInterval(cardWait);
@@ -186,6 +186,10 @@ function start() {
   let fxOffset = 0; // sea-level offset used before the first spawn (updated by every spawn)
   // Live traffic, details panel, follow camera, 2D map.
   const traffic = new Traffic(viewer);
+  // Cuts between cameras dip to black for a moment.
+  sim.onCut = () => { const f = $('camFade'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); };
+  sim.onReplay = on => document.body.classList.toggle('replay', on);
+  $('replayBar').onclick = () => sim.endReplay();
   sim.onView = (flying, cockpit) => { setLabelMode(flying, cockpit); traffic.setDepthTest(cockpit); };
   let curPos: [number, number] = [19.4, -99.1];
   const renderTfc = () => {
@@ -255,7 +259,7 @@ function start() {
     weather.tick(lat, lon); showWx();
     const cond = weather.conditions; wxCond = cond;
     const agl = sim.running ? sim.model.out.aglM : Cesium.Cartographic.fromCartesian(viewer.camera.position).height;
-    fx.setFog(cond.visM, agl);
+    fx.setFog(cond.visM, agl); updateAirportLabels(sim.running, lat, lon, destSel.value);
     fx.setSun(clockFor(lon), lat, lon); setRunwayDaylight(groundLight(fx.sunElevDeg)); setCityLightsSun(fx.sunElevDeg); sim.sunElevDeg = fx.sunElevDeg; setGlareSun(fx.sunElevDeg);
     setRunwayLights(fx.sunElevDeg < 3 || cond.visM < 5000); // lights on from about sunset, and in low visibility (taste values)
     fx.driftClouds(cond);

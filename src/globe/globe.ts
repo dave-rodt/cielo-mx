@@ -1,8 +1,9 @@
 import * as Cesium from 'cesium';
 import { AIRPORTS, type Airport, type Runway, type RunwayEnd } from '../data/airports';
 import { PRESETS, renderScale, type PresetName } from '../core/presets';
-import { bearingDeg, destination } from './geo';
+import { bearingDeg, destination, distanceKm } from './geo';
 import { RunwayView } from './runway';
+import { Airfield } from './airfield';
 import { nightLights } from './nightlights';
 import { setGoogleTiles, setOsmBuildings, tilesReady, tilesIdle, groundAt, seedGround } from './tiles';
 
@@ -214,16 +215,17 @@ export function applyPreset(viewer: Cesium.Viewer, name: PresetName) {
 // Labels are drawn at 2x size and shown at scale 0.5 (font and outline doubled): Cesium rasterizes label text at its font size, so a 12 px font looks blurry
 // and blocky on a high-density screen or at a reduced render scale; the 2x texture is sampled down and stays sharp.
 export const LABEL_FILL = Cesium.Color.fromCssColorString('#d9e0e8');
-const airportEntities: { e: Cesium.Entity; large: boolean }[] = [];
+// Names sit on a dark rounded box, easier to read over scenery than outlined text.
+export const LABEL_PILL = { fillColor: LABEL_FILL, showBackground: true, backgroundColor: new Cesium.Color(0.05, 0.09, 0.15, 0.62), backgroundPadding: new Cesium.Cartesian2(18, 11), style: Cesium.LabelStyle.FILL };
+const airportEntities: { e: Cesium.Entity; large: boolean; a: Airport }[] = [];
 function addAirportLabels(viewer: Cesium.Viewer) {
   for (const a of AIRPORTS) {
-    airportEntities.push({ large: a.type === 'large_airport', e: viewer.entities.add({
+    airportEntities.push({ a, large: a.type === 'large_airport', e: viewer.entities.add({
       id: `apt-${a.icao}`,
       position: Cesium.Cartesian3.fromDegrees(a.lon, a.lat, a.elevM + 30),
       point: { pixelSize: 6, color: Cesium.Color.ORANGE, heightReference: Cesium.HeightReference.NONE,
         disableDepthTestDistance: Number.POSITIVE_INFINITY, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 2_500_000) },
-      label: { text: `${a.icao}  ${a.city}`, font: '26px system-ui', scale: 0.5, fillColor: LABEL_FILL, outlineColor: Cesium.Color.BLACK,
-        outlineWidth: 6, style: Cesium.LabelStyle.FILL_AND_OUTLINE, pixelOffset: new Cesium.Cartesian2(10, -2),
+      label: { text: a.city || a.name, font: '600 26px system-ui', scale: 0.5, ...LABEL_PILL, pixelOffset: new Cesium.Cartesian2(10, -2),
         horizontalOrigin: Cesium.HorizontalOrigin.LEFT, disableDepthTestDistance: Number.POSITIVE_INFINITY,
         distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, a.type === 'large_airport' ? 2_500_000 : 500_000) },
     }) });
@@ -244,12 +246,21 @@ export function setLabelMode(flying: boolean, cockpit: boolean) {
   }
   runways?.setLabels(!cockpit);
 }
+// In flight only two airport names show: the destination and the nearest large airport more than 16 km away (closer in, the runway's name takes over).
+// Called once a second. Without a flight all names show again.
+let shown = '';
+export function updateAirportLabels(flying: boolean, lat: number, lon: number, dest: string) {
+  let near = '', best = Infinity;
+  if (flying) for (const { a, large } of airportEntities) { const d = distanceKm(lat, lon, a.lat, a.lon); if (large && d > 16 && d < best) { best = d; near = a.icao; } }
+  const key = flying ? `${near}/${dest}` : 'all'; if (key === shown) return; shown = key;
+  for (const { e, a } of airportEntities) e.show = !flying || a.icao === near || a.icao === dest;
+}
 
 // Runway surface, markings and PAPI are drawn only for the selected airport (keeps memory low). See runway.ts.
-let runways: RunwayView | null = null;
-export function showRunways(viewer: Cesium.Viewer, a: Airport) { runways?.destroy(); runways = new RunwayView(viewer, a); }
-export function setRunwayDaylight(b: number) { runways?.setDaylight(b); }
-export function setRunwayLights(on: boolean) { runways?.setLights(on); }
+let runways: RunwayView | null = null, airfield: Airfield | null = null;
+export function showRunways(viewer: Cesium.Viewer, a: Airport) { runways?.destroy(); runways = new RunwayView(viewer, a); airfield?.destroy(); airfield = new Airfield(viewer, a); }
+export function setRunwayDaylight(b: number) { runways?.setDaylight(b); airfield?.setDaylight(b); }
+export function setRunwayLights(on: boolean) { runways?.setLights(on); airfield?.setLights(on); }
 
 // Runway heading is computed from the two threshold coordinates, not from the dataset's heading field,
 // because the dataset leaves some headings empty.

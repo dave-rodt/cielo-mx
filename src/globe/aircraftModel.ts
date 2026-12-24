@@ -8,7 +8,7 @@ import { pistonRpm, type ControlInput, type FlightModel } from '../flight/model'
 // Moving parts (gauge needles, control surfaces) are nodes named anim0, anim1... with their FlightGear animation steps in
 // extras.anim (format in scripts/fg2gltf.py). Each frame gaugeValues() drives them, keyed by FlightGear property.
 // cg: x and z of the center of gravity in the model frame. hideInside: node names hidden from the cockpit (the propeller blur).
-export interface ModelSpec { url: string; cg: [number, number]; interior: boolean; hideInside?: string[] }
+export interface ModelSpec { url: string; cg: [number, number]; interior: boolean; hideInside?: string[]; paint?: { names: RegExp; rough: number; metal: number } }
 
 export interface AnimStep { t: 'r' | 't'; p: string; f?: number; o?: number; tab?: [number, number][]; min?: number; max?: number; c?: number[]; a: number[] }
 
@@ -118,7 +118,7 @@ export class AircraftModel {
     const gltf = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, dv.getUint32(12, true))));
     this.parts = (gltf.nodes ?? []).filter((n: { extras?: { anim?: string } }) => n.extras?.anim)
       .map((n: { name: string; extras: { anim: string } }) => ({ name: n.name, steps: JSON.parse(n.extras.anim), m: new Cesium.Matrix4() }));
-    const blob = URL.createObjectURL(new Blob([buf], { type: 'model/gltf-binary' }));
+    const blob = URL.createObjectURL(new Blob(this.polish(gltf, buf) as BlobPart[], { type: 'model/gltf-binary' }));
     // upAxis Y: the glTF is y-up (Blender's exporter); forwardAxis X: keep x as is (the frame fix above does the rest).
     const m = await Cesium.Model.fromGltfAsync({ url: blob, upAxis: Cesium.Axis.Y, forwardAxis: Cesium.Axis.X, show: false });
     m.readyEvent.addEventListener(() => {
@@ -127,6 +127,16 @@ export class AircraftModel {
       this.hide = (this.spec.hideInside ?? []).map(n => m.getNode(n)).filter(n => n !== undefined);
     });
     if (this.gone) m.destroy(); else this.model = this.scene.primitives.add(m);
+  }
+  // The converted models have matt outside materials. Make the painted skin smooth, so it mirrors the sky and catches the sun (Cesium lights
+  // models with a map of the sky around them). Taste values. Writes the GLB again: header, new JSON chunk, the untouched binary chunk.
+  private polish(gltf: { materials?: { name?: string; pbrMetallicRoughness?: Record<string, unknown> }[] }, buf: ArrayBuffer): (ArrayBuffer | Uint8Array)[] {
+    const p = this.spec.paint; if (!p) return [buf];
+    for (const m of gltf.materials ?? []) if (p.names.test(m.name ?? '')) m.pbrMetallicRoughness = { ...m.pbrMetallicRoughness, roughnessFactor: p.rough, metallicFactor: p.metal };
+    let json = JSON.stringify(gltf); const enc = new TextEncoder(); while (enc.encode(json).length % 4) json += ' ';
+    const j = enc.encode(json), rest = new Uint8Array(buf, 20 + new DataView(buf).getUint32(12, true)), h = new DataView(new ArrayBuffer(20));
+    [0x46546c67, 2, 20 + j.length + rest.length, j.length, 0x4e4f534a].forEach((v, i) => h.setUint32(i * 4, v, true));
+    return [h.buffer, j, rest];
   }
   // values: gaugeValues(); without them the moving parts stay where they are.
   update(m: Cesium.Matrix4, gearDown: boolean, visible: boolean, inside: boolean, values?: Record<string, number>) {

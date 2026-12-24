@@ -88,6 +88,7 @@ export async function setOsmBuildings(viewer: Cesium.Viewer, on: boolean) {
     bldShader = new Cesium.CustomShader({ uniforms: { ...lookUniforms(), ...nightUniforms() }, lightingModel: Cesium.LightingModel.UNLIT, fragmentShaderText: BLD_FS });
     const t = await Cesium.createOsmBuildingsAsync({ style: BLD_STYLE });
     t.maximumScreenSpaceError = 16; t.cacheBytes = 128 * 1024 * 1024; // Cesium defaults (16, 512 MB); smaller cache for the iPad
+    t.showOutline = false; // the drawn black edges look like a cartoon
     t.colorBlendMode = Cesium.Cesium3DTileColorBlendMode.REPLACE;
     t.customShader = bldShader;
     t.shadows = Cesium.ShadowMode.DISABLED;
